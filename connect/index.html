@@ -229,12 +229,12 @@ Write-Host "https://login.microsoftonline.com/$tenant/adminconsent?client_id=$($
         <table>
           <thead><tr><th>Permission</th><th>What it reads</th></tr></thead>
           <tbody>
-            <tr><td class="mono">DeviceManagementConfiguration.Read.All</td><td class="muted">Configuration profiles, Compliance policies, Settings Catalog, Administrative Templates, Assignment Filters, and checking which filters a real device matches</td></tr>
-            <tr><td class="mono">Group.Read.All</td><td class="muted">Group names, and the dynamic membership rules behind them</td></tr>
+            <tr><td class="mono">DeviceManagementConfiguration.Read.All</td><td class="muted">Configuration profiles, Compliance policies, Settings Catalog, Administrative Templates, Assignment Filters, checking which filters a real device matches, and which settings and compliance policies Intune reports failing (Landing)</td></tr>
+            <tr><td class="mono">Group.Read.All</td><td class="muted">Group names, the dynamic membership rules behind them, and each group's managed devices and licensed users (Assignment Manifest)</td></tr>
             <tr><td class="mono">DeviceManagementServiceConfig.Read.All</td><td class="muted">Windows Autopilot deployment profiles</td></tr>
-            <tr><td class="mono">DeviceManagementScripts.Read.All</td><td class="muted">Platform Scripts — Windows PowerShell and macOS shell</td></tr>
-            <tr><td class="mono">DeviceManagementApps.Read.All</td><td class="muted">Apps and their assignments — what is Required, Available or set to Uninstall</td></tr>
-            <tr><td class="mono">Device.Read.All</td><td class="muted">Start from a real device — a device's name, OS and the groups it is in. Optional</td></tr>
+            <tr><td class="mono">DeviceManagementScripts.Read.All</td><td class="muted">Platform Scripts — Windows PowerShell and macOS shell — and how their runs went (Landing)</td></tr>
+            <tr><td class="mono">DeviceManagementApps.Read.All</td><td class="muted">Apps and their assignments — what is Required, Available or set to Uninstall — and their install status (Landing)</td></tr>
+            <tr><td class="mono">Device.Read.All</td><td class="muted">Start from a real device — a device's name, OS and the groups it is in — and the tenant totals in the Assignment Manifest. Optional</td></tr>
           </tbody>
         </table>
         <div class="note">
