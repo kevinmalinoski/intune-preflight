@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import type {
   AssignmentFilter,
   DeviceMembership,
-  Platform,
   ProfileNameWarning,
   SimulationResult,
 } from "@intune-preflight/shared";
@@ -13,12 +12,15 @@ import { AppsPanel, AppsPeek } from "./AppsPanel.tsx";
 import { BaselinePeek } from "./BaselinePeek.tsx";
 import { appFamilyOf, isAppKind } from "./diagram/theme.ts";
 import { DeviceLookup, type LoadedDevice } from "./DeviceLookup.tsx";
-import { deviceReducer, initialDeviceState } from "./endpointDevice.ts";
+import { deviceReducer, initialDeviceState, type EndpointHandoff } from "./endpointDevice.ts";
+import type { SnapshotEndpoint } from "@intune-preflight/engine";
 import { EndpointPicker, EndpointSummary } from "./EndpointPicker.tsx";
 import { GroupTagPill } from "./GroupTagPill.tsx";
 import { PolicyPreflight } from "./PolicyPreflight.tsx";
 import { SimulationDiagram } from "./SimulationDiagram.tsx";
 import { SimulationBaselinePanel, type BaselineScope } from "./SimulationBaselinePanel.tsx";
+import { describeEndpoint, type CockpitSet } from "./compareScope.ts";
+import { OibCompare } from "./OibCompare.tsx";
 import { saveDownload } from "./download.ts";
 import { readStored, writeStored } from "./storage.ts";
 import { PolicyLinksContext } from "./portalDemo.ts";
@@ -35,12 +37,18 @@ export function EndpointSimulator({
   focus = false,
   onToggleFocus,
   reloadToken = 0,
+  onEndpointChange,
+  onSimulationChange,
 }: {
+  /** Told the endpoint as it changes, so a snapshot can record it. */
+  onEndpointChange?: (endpoint: SnapshotEndpoint) => void;
+  /** Told each simulation the cockpit runs, for the compares' "Loaded in the cockpit" scope. */
+  onSimulationChange?: (simulation: SimulationResult | null) => void;
   /** Bumped by "Refresh, keep my setup": re-read the catalogs and re-simulate
    *  the same endpoint, rather than remounting with a blank one. */
   reloadToken?: number;
-  /** One-shot "simulate a device in these groups" payload from the Manifest. */
-  handoff?: { groupIds: string[]; platform: Platform; filterIds: string[] } | null;
+  /** One-shot endpoint to start from: the Manifest's groups, or a snapshot's saved endpoint. */
+  handoff?: EndpointHandoff | null;
   onHandoffConsumed?: () => void;
   /** Focus mode: every picker hidden, the diagram gets the window. Owned by
    *  App, because the app header is part of what this hides. */
@@ -64,6 +72,16 @@ export function EndpointSimulator({
     groupTag,
     nestedAutoIds,
   } = device;
+  useEffect(() => {
+    onEndpointChange?.({
+      platform,
+      groupIds: selectedGroupIds,
+      deviceFilterIds,
+      unassignedPolicyIds,
+      isAutopilotDevice,
+      groupTag,
+    });
+  }, [onEndpointChange, platform, selectedGroupIds, deviceFilterIds, unassignedPolicyIds, isAutopilotDevice, groupTag]);
   const [loadedDevice, setLoadedDevice] = useState<LoadedDevice | null>(null);
   const [profileWarnings, setProfileWarnings] = useState<ProfileNameWarning[]>([]);
   const loadRealDevice = useCallback(
@@ -100,8 +118,34 @@ export function EndpointSimulator({
   );
 
   const compact = useSyncExternalStore(subscribeLayout, isCompact, () => false);
+  // The OIB comparison, opened from the full merged baseline panel and shown
+  // over the whole window. Desktop layout only: below it the button is hidden
+  // and an open comparison goes away.
+  const [showOib, setShowOib] = useState(false);
+  useEffect(() => {
+    if (compact) setShowOib(false);
+  }, [compact]);
   const [filters, setFilters] = useState<AssignmentFilter[]>([]);
   const [simulation, setSimulation] = useState<SimulationResult | null>(null);
+  useEffect(() => onSimulationChange?.(simulation), [onSimulationChange, simulation]);
+  // The cockpit's policy set, for the OIB comparison's "Loaded in the cockpit" scope.
+  const cockpit = useMemo<CockpitSet | null>(
+    () =>
+      simulation
+        ? {
+            simulation,
+            endpoint: {
+              platform,
+              groupIds: selectedGroupIds,
+              deviceFilterIds,
+              unassignedPolicyIds,
+              isAutopilotDevice,
+              groupTag,
+            },
+          }
+        : null,
+    [simulation, platform, selectedGroupIds, deviceFilterIds, unassignedPolicyIds, isAutopilotDevice, groupTag]
+  );
   const [showBaseline, setShowBaseline] = useState(false);
   const [baselineScope, setBaselineScope] = useState<BaselineScope | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -578,7 +622,28 @@ export function EndpointSimulator({
             scope={baselineScope}
             onClearScope={() => setBaselineScope(null)}
             onClose={() => setShowBaseline(false)}
+            onCompareWithOib={() => setShowOib(true)}
+            covered={showOib}
           />
+        )}
+
+        {showOib && !compact && (
+          <div className="fixed inset-0 z-50 bg-ink-950">
+            <OibCompare
+              reloadToken={reloadToken}
+              cockpit={cockpit}
+              cockpitDescription={
+                cockpit
+                  ? describeEndpoint(
+                      cockpit.endpoint,
+                      (id) => groups.find((g) => g.id === id)?.displayName ?? id,
+                      (id) => filters.find((f) => f.id === id)?.displayName ?? id
+                    )
+                  : ""
+              }
+              onClose={() => setShowOib(false)}
+            />
+          </div>
         )}
       </div>
     </PolicyLinksContext.Provider>

@@ -1,4 +1,6 @@
 import { GROUP_KIND_STYLE, KIND_STYLE, type GroupRow, type PolicyDetail } from "./manifestRow.ts";
+import { PolicyLandingBadge } from "./LandingBadges.tsx";
+import type { PolicyLanding } from "./landingView.ts";
 
 /**
  * The manifest's two row presentations: one policy line (shared with the
@@ -16,10 +18,16 @@ export function PolicyDetailRow({
   item,
   matched,
   onToggleFilter,
+  landing,
+  onOpenLanding,
 }: {
   item: PolicyDetail;
   matched: Set<string>;
   onToggleFilter: (id: string) => void;
+  /** What Intune reports for this policy, when it reports a problem. */
+  landing?: PolicyLanding;
+  /** Opens the Landing view filtered to this policy. */
+  onOpenLanding?: (policyId: string, policyName: string) => void;
 }) {
   const { row: r, inheritedFrom, implied, filteredOut } = item;
   const kind = KIND_STYLE[r.kind] ?? { label: r.kind, cls: "bg-slate-500/15 text-slate-400" };
@@ -52,6 +60,15 @@ export function PolicyDetailRow({
         {r.policyName}
       </span>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
+        {/* Only where the policy applies: an exclude or a filtered-out row is
+            not where it lands. */}
+        {landing && r.assignment === "Include" && !filteredOut && (
+          <PolicyLandingBadge
+            landing={landing}
+            policyName={r.policyName}
+            onOpen={onOpenLanding ? () => onOpenLanding(r.policyId, r.policyName) : undefined}
+          />
+        )}
         {r.legacyTemplate && (
           <span
             className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-300"

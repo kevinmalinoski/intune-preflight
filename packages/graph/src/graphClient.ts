@@ -139,13 +139,23 @@ export interface GraphClientOptions {
 export interface GraphClient {
   /** Fetches a single (non-collection) Graph resource or GET-style function result. */
   graphGetObject<T>(path: string, useBeta?: boolean): Promise<T>;
-  /** Fetches every page of a Graph collection endpoint, following @odata.nextLink. */
-  graphGetCollection<T>(path: string, useBeta?: boolean): Promise<T[]>;
+  /**
+   * Fetches every page of a Graph collection endpoint, following @odata.nextLink.
+   * `advanced` sends `ConsistencyLevel: eventual`, which Graph requires to
+   * filter a group's members on their properties (an advanced query; the path
+   * must also carry `$count=true`).
+   */
+  graphGetCollection<T>(path: string, useBeta?: boolean, options?: { advanced?: boolean }): Promise<T[]>;
   /**
    * Calls a Graph action that reads but has to be POSTed, such as
    * `evaluateAssignmentFilter`. Never used to change anything in the tenant.
    */
   graphPostAction<T>(path: string, body: unknown, useBeta?: boolean): Promise<T>;
+  /**
+   * Reads a `/$count` segment as a number. Sent with `ConsistencyLevel:
+   * eventual`, which Graph requires to count a group's members by type.
+   */
+  graphCount(path: string): Promise<number>;
   mapWithConcurrency: typeof mapWithConcurrency;
   /** How many per-item detail calls this client's callers should run at once. */
   concurrency: number;
@@ -167,7 +177,10 @@ export function createGraphClient({
 }: GraphClientOptions): GraphClient {
   let stats: GraphStats = emptyStats();
 
-  async function graphFetch(url: string, init?: { method?: string; body?: string }): Promise<unknown> {
+  async function graphFetch(
+    url: string,
+    init?: { method?: string; body?: string; headers?: Record<string, string> }
+  ): Promise<unknown> {
     // Retries the transient failures that plague large-tenant loads -- 429
     // throttling, 502/503/504 gateway timeouts, and dropped connections -- with a
     // per-request timeout so a wedged socket can't stall the whole load. Only
@@ -188,6 +201,7 @@ export function createGraphClient({
           headers: {
             Authorization: `Bearer ${token}`,
             ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+            ...init?.headers,
           },
         });
 
@@ -248,8 +262,16 @@ export function createGraphClient({
       return (await graphFetch(`${base}${path}`, { method: "POST", body: JSON.stringify(body) })) as T;
     },
 
-    async graphGetCollection<T>(path: string, useBeta = false): Promise<T[]> {
+    async graphCount(path: string): Promise<number> {
+      // Graph answers text/plain, e.g. "412", which parses as a JSON number.
+      const n = Number(await graphFetch(`${GRAPH_BASE}${path}`, { headers: { ConsistencyLevel: "eventual" } }));
+      if (!Number.isFinite(n)) throw new Error(`Graph returned no count for ${path}`);
+      return n;
+    },
+
+    async graphGetCollection<T>(path: string, useBeta = false, options?: { advanced?: boolean }): Promise<T[]> {
       const base = useBeta ? GRAPH_BETA : GRAPH_BASE;
+      const init = options?.advanced ? { headers: { ConsistencyLevel: "eventual" } } : undefined;
       let url: string | undefined = path.startsWith("http") ? path : `${base}${path}`;
       const items: T[] = [];
 
@@ -257,7 +279,7 @@ export function createGraphClient({
         // `graphFetch` returns undefined for a 204, so read the page defensively --
         // an empty collection is an empty result, not a TypeError from a blind
         // dereference several frames away from the request that caused it.
-        const page = (await graphFetch(url)) as { value?: T[]; "@odata.nextLink"?: string } | undefined;
+        const page = (await graphFetch(url, init)) as { value?: T[]; "@odata.nextLink"?: string } | undefined;
         items.push(...(page?.value ?? []));
         url = page?.["@odata.nextLink"];
       }

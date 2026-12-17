@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 
 // The same index.html backs three builds: the self-hosted bundle, the public
 // demo at /intune-preflight/demo/ and the browser app at /intune-preflight/app/.
@@ -97,12 +98,20 @@ function socialCards(): Plugin {
   };
 }
 
+// The version snapshot files record, read once from this package's manifest.
+const APP_VERSION = (
+  JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }
+).version;
+
 export default defineConfig({
   plugins: [react(), socialCards()],
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://localhost:4000",
+      // Follows the server's own PORT, so a second checkout can run its stack
+      // beside the first (`PORT=4100 npm run dev`).
+      "/api": `http://localhost:${process.env.PORT ?? 4000}`,
     },
   },
 });

@@ -3,10 +3,15 @@ import {
   adminTemplatePortalUrl,
   compliancePortalUrl,
   deviceConfigurationPortalUrl,
+  driverUpdatePortalUrl,
   entraGroupPortalUrl,
   featureUpdatePortalUrl,
+  intentPortalUrl,
   intuneAppPortalUrl,
+  macOSShellScriptPortalUrl,
+  qualityUpdatePortalUrl,
   settingsCatalogPortalUrl,
+  tenantPortalUrl,
   windowsScriptPortalUrl,
 } from "./index.js";
 
@@ -81,7 +86,59 @@ describe("admin center links copied from the portal", () => {
     expect(windowsScriptPortalUrl(ID)).toBe(`${DS}/ConfigureWMPolicyMenuBlade/~/overview/policyId/${ID}/policyType~/0`);
   });
 
-  it("links a Windows compliance policy, and no other platform's", () => {
+  it("links a macOS shell script on the script blade with code 1", () => {
+    expect(macOSShellScriptPortalUrl(ID)).toBe(
+      `${DS}/ConfigureWMPolicyMenuBlade/~/overview/policyId/${ID}/policyType~/1`
+    );
+  });
+
+  it("links macOS and iOS compliance policies by their own platform and type codes", () => {
+    expect(compliancePortalUrl({ id: ID, name: "Default", odataType: g("iosCompliancePolicy") })).toBe(
+      `${DS}/CompliancePolicyOverview.ReactView/policyId/${ID}/policyName/Default/platform~/3/policyType~/33/policyJourneyState~/1`
+    );
+    expect(compliancePortalUrl({ id: ID, name: "Mac", odataType: g("macOSCompliancePolicy") })).toBe(
+      `${DS}/CompliancePolicyOverview.ReactView/policyId/${ID}/policyName/Mac/platform~/4/policyType~/34/policyJourneyState~/1`
+    );
+    expect(compliancePortalUrl({ id: ID, name: "Droid", odataType: g("androidCompliancePolicy") })).toBeUndefined();
+  });
+
+  it("links macOS, iOS and certificate profiles by the codes copied from the portal", () => {
+    const code = (t: string) =>
+      deviceConfigurationPortalUrl({ id: ID, name: "P", odataType: g(t), isAssigned: false })?.match(
+        /policyType~\/(\d+)/
+      )?.[1];
+    expect(code("macOSCustomConfiguration")).toBe("56");
+    expect(code("macOSCustomAppConfiguration")).toBe("57");
+    expect(code("macOSTrustedRootCertificate")).toBe("65");
+    expect(code("iosGeneralDeviceConfiguration")).toBe("46");
+    expect(code("windows81TrustedRootCertificate")).toBe("94");
+    expect(code("macOSSoftwareUpdateConfiguration")).toBeUndefined();
+  });
+
+  it("links quality update policies, keeping the approval table visible", () => {
+    expect(qualityUpdatePortalUrl({ id: ID, name: "Expedite", kind: "expedite" })).toBe(
+      `${DS}/WindowsQualityUpdateProfileMenu/~/0/policyId/${ID}/policyName/Expedite/profileId/${ID}/profileName/Expedite/showApprovalSettings~/true`
+    );
+    expect(qualityUpdatePortalUrl({ id: ID, name: "Approvals", kind: "approval" })).toBe(
+      `${DS}/WindowsQualityUpdatePolicyDetails/policyId/${ID}/policyName/Approvals/profileId/${ID}/profileName/Approvals/showApprovalSettings~/true`
+    );
+  });
+
+  it("links a driver update profile", () => {
+    expect(driverUpdatePortalUrl({ id: ID, name: "Drivers" })).toBe(
+      `${DS}/WindowsDriverUpdateProfileDetails/profileId/${ID}/profileName/Drivers/tabToShow~/0`
+    );
+  });
+
+  it("links a legacy intent only with its template id", () => {
+    const T = "cef15778-c3b9-4d53-a00a-042929f0aad0";
+    expect(intentPortalUrl({ id: ID, name: "Baseline", templateId: T })).toBe(
+      `https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/IntentReportPerIntentMenu/~/overview/intentId/${ID}/intentName/Baseline/templateId/${T}`
+    );
+    expect(intentPortalUrl({ id: ID, name: "Baseline" })).toBeUndefined();
+  });
+
+  it("links a Windows compliance policy", () => {
     expect(
       compliancePortalUrl({
         id: ID,
@@ -91,7 +148,6 @@ describe("admin center links copied from the portal", () => {
     ).toBe(
       `${DS}/CompliancePolicyOverview.ReactView/policyId/${ID}/policyName/Default%20Windows%20Compliance%20Policy/platform~/8/policyType~/35/policyJourneyState~/1`
     );
-    expect(compliancePortalUrl({ id: ID, name: "iOS", odataType: g("iosCompliancePolicy") })).toBeUndefined();
   });
 
   it("links an administrative template", () => {
@@ -158,5 +214,32 @@ describe("admin center links copied from the portal", () => {
   it("gives no link when the name holds a slash, which the route splits on", () => {
     expect(adminTemplatePortalUrl({ id: ID, name: "Chrome / Edge", isAssigned: true })).toBeUndefined();
     expect(featureUpdatePortalUrl({ id: ID, name: "A/B" })).toBeUndefined();
+  });
+});
+
+describe("tenantPortalUrl", () => {
+  const TENANT = "72F988BF-86F1-41AF-91AB-2D7CD011DB47";
+  const app =
+    "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/SettingsMenu/~/0/appId/00000000-0000-0000-0000-000000000001";
+  const group =
+    "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupDetailsMenuBlade/~/Overview/groupId/00000000-0000-0000-0000-000000000002";
+
+  it("puts the tenant id first in the path of an Intune or Entra address", () => {
+    expect(tenantPortalUrl(app, TENANT)).toBe(
+      "https://intune.microsoft.com/72f988bf-86f1-41af-91ab-2d7cd011db47/#view/Microsoft_Intune_Apps/SettingsMenu/~/0/appId/00000000-0000-0000-0000-000000000001"
+    );
+    expect(tenantPortalUrl(group, TENANT)).toMatch(/^https:\/\/entra\.microsoft\.com\/72f988bf-[^/]+\/#view\//);
+  });
+
+  it("leaves an address that already names a tenant alone", () => {
+    const named = tenantPortalUrl(app, TENANT)!;
+    expect(tenantPortalUrl(named, "00000000-1111-2222-3333-444444444444")).toBe(named);
+  });
+
+  it("gives nothing without a GUID tenant id or for another host", () => {
+    expect(tenantPortalUrl(app, undefined)).toBeUndefined();
+    expect(tenantPortalUrl(app, "contoso.onmicrosoft.com")).toBeUndefined();
+    expect(tenantPortalUrl("https://example.com/#view/x", TENANT)).toBeUndefined();
+    expect(tenantPortalUrl(undefined, TENANT)).toBeUndefined();
   });
 });

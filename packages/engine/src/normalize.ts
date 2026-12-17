@@ -539,6 +539,25 @@ function extractCatalogValue(
 }
 
 /**
+ * The value of a Settings Catalog setting instance as Graph stores it, when
+ * that differs from the value shown: a choice's option id, or a collection's
+ * items as a sorted JSON array. Undefined for a simple scalar, which is shown
+ * as stored. See `CspSetting.rawValue`.
+ */
+export function rawCatalogValue(instance: Record<string, unknown>): string | undefined {
+  const choice = instance["choiceSettingValue"] as { value?: unknown } | undefined;
+  if (choice && typeof choice.value === "string") return choice.value;
+  const collection =
+    (instance["choiceSettingCollectionValue"] as Array<{ value?: unknown }> | undefined) ??
+    (instance["simpleSettingCollectionValue"] as Array<{ value?: unknown }> | undefined);
+  if (Array.isArray(collection)) {
+    const items = collection.map((c) => stringifyValue(c?.value)).filter((v): v is string => v !== undefined);
+    return items.length ? JSON.stringify([...items].sort()) : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Settings Catalog policies expose settings via a separate /settings
  * sub-collection. Graph only returns settings that are actually configured
  * here (unlike legacy device configurations), so these merge cleanly. The
@@ -586,6 +605,7 @@ export function flattenSettingsCatalogEntries(
           // The real CSP path -> canonical node, so a Settings Catalog setting can
           // cross-detect against an OMA-URI (or crosswalked template) same-CSP setting.
           cspNode: normalizeCspNode(cspPath),
+          rawValue: rawCatalogValue(instance),
         });
       }
     }

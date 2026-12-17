@@ -16,6 +16,10 @@ import {
   deviceConfigurationPortalUrl,
   entraGroupPortalUrl,
   featureUpdatePortalUrl,
+  driverUpdatePortalUrl,
+  intentPortalUrl,
+  macOSShellScriptPortalUrl,
+  qualityUpdatePortalUrl,
   intuneAppPortalUrl,
   settingsCatalogPortalUrl,
   windowsScriptPortalUrl,
@@ -543,8 +547,7 @@ export async function fetchPlatformScripts(ctx: LoadContext): Promise<IntunePoli
           description: item.description as string | undefined,
           platform: source.platform,
           settings: flattenScriptToCspSettings({ ...item, scriptContent }, id),
-          // The route is the Windows one; macOS shell scripts have no known address.
-          ...(source.platform === "windows" ? { portalUrl: windowsScriptPortalUrl(id) } : {}),
+          portalUrl: source.platform === "windows" ? windowsScriptPortalUrl(id) : macOSShellScriptPortalUrl(id),
           assignedGroupIds: includedGroupIds,
           excludedGroupIds,
           assignmentFilters,
@@ -745,6 +748,21 @@ async function fetchAssignmentFilters(ctx: LoadContext): Promise<AssignmentFilte
  * not a conflict. Update rings, which arrive via `fetchDeviceConfigurations`
  * with their own real @odata.type, remain genuine conflicts. See ResolutionRule.
  */
+function updateProfilePortalUrl(type: string, id: string, name: string): string | undefined {
+  switch (type) {
+    case "windowsFeatureUpdateProfile":
+      return featureUpdatePortalUrl({ id, name });
+    case "windowsQualityUpdateProfile":
+      return qualityUpdatePortalUrl({ id, name, kind: "expedite" });
+    case "windowsQualityUpdatePolicy":
+      return qualityUpdatePortalUrl({ id, name, kind: "approval" });
+    case "windowsDriverUpdateProfile":
+      return driverUpdatePortalUrl({ id, name });
+    default:
+      return undefined;
+  }
+}
+
 async function fetchWindowsUpdateProfiles(ctx: LoadContext): Promise<IntunePolicy[]> {
   const sources = [
     { path: "windowsFeatureUpdateProfiles", type: "windowsFeatureUpdateProfile" },
@@ -785,9 +803,7 @@ async function fetchWindowsUpdateProfiles(ctx: LoadContext): Promise<IntunePolic
           assignedGroupIds: includedGroupIds,
           excludedGroupIds,
           assignmentFilters,
-          ...(source.type === "windowsFeatureUpdateProfile"
-            ? { portalUrl: featureUpdatePortalUrl({ id, name: displayName }) }
-            : {}),
+          portalUrl: updateProfilePortalUrl(source.type, id, displayName),
         };
       }))
     );
@@ -937,6 +953,7 @@ export async function fetchEndpointSecurityIntents(ctx: LoadContext): Promise<In
       description: item.description as string | undefined,
       platform: info?.platform ?? "windows",
       settings: flattenIntentSettings(rawSettings, cspArea, defs),
+      portalUrl: intentPortalUrl({ id, name: displayName, templateId: item.templateId as string | undefined }),
       assignedGroupIds: includedGroupIds,
       excludedGroupIds,
       assignmentFilters,

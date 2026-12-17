@@ -1,7 +1,12 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { DEVICE_LOOKUP_DEMO, type Platform } from "@intune-preflight/shared";
-import { listProfileNameWarnings } from "@intune-preflight/engine";
+import {
+  buildLandingReport,
+  DEMO_TENANT_ID,
+  demoLandingStatus,
+  listProfileNameWarnings,
+} from "@intune-preflight/engine";
 import { config } from "./config.js";
 import { getMode, setMode, type TenantMode } from "./mode.js";
 import {
@@ -11,6 +16,10 @@ import {
   findDevices,
   getLastLoadWarnings,
   getLastLoadedAt,
+  getResolvedTenantId,
+  groupEndpoints,
+  policyReach,
+  landingStatus,
 } from "./tenantData.js";
 import {
   assignmentReportToCsv,
@@ -109,6 +118,45 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
     return deviceMembership(req.params.id);
   });
 
+  // The Landing check: Intune's own status counts, ranked. Demo mode answers
+  // with the sample tenant's made-up counts. Each half reports its own
+  // `unavailable` (a refused permission is not an error), so this only fails
+  // when the tenant itself cannot load.
+  app.get("/api/landing", async (_req, reply) => {
+    try {
+      const data = await loadTenantData();
+      if (getMode() === "demo") return { ...buildLandingReport(demoLandingStatus(), data), sample: true };
+      return buildLandingReport(await landingStatus(), data);
+    } catch (err) {
+      app.log.error(err);
+      return reply.status(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // Managed endpoints per assigned group, counted on request. The sample
+  // tenant has no devices, so demo mode answers `unavailable`.
+  app.get("/api/group-endpoints", async (_req, reply) => {
+    if (getMode() === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+    try {
+      return await groupEndpoints(await loadTenantData());
+    } catch (err) {
+      app.log.error(err);
+      return reply.status(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // The Policies view: each policy's reach in managed devices, per platform.
+  app.get<{ Querystring: { platform?: string } }>("/api/policy-reach", async (req, reply) => {
+    if (getMode() === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+    const platform = (req.query.platform ?? "windows") as Platform;
+    try {
+      return await policyReach(await loadTenantData(), platform);
+    } catch (err) {
+      app.log.error(err);
+      return reply.status(502).send({ error: (err as Error).message });
+    }
+  });
+
   app.get("/api/filters", async (_req, reply) => {
     try {
       const data = await loadTenantData();
@@ -126,6 +174,18 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
         ? (req.query.platform as Platform)
         : undefined;
       return listUnassignedPolicies(data, platform);
+    } catch (err) {
+      app.log.error(err);
+      return reply.status(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // Every policy, normalised, for the OIB comparison: the browser fetches the
+  // OIB release from GitHub and compares in the tab, so it needs the tenant's
+  // policies there. Read-only, like everything else here.
+  app.get("/api/policies", async (_req, reply) => {
+    try {
+      return (await loadTenantData()).policies;
     } catch (err) {
       app.log.error(err);
       return reply.status(502).send({ error: (err as Error).message });
@@ -268,6 +328,22 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
       reply.header("Content-Type", "application/json");
       reply.header("Content-Disposition", `attachment; filename="endpoint-baseline.json"`);
       return simulation;
+    } catch (err) {
+      app.log.error(err);
+      return reply.status(502).send({ error: (err as Error).message });
+    }
+  });
+
+  // The loaded tenant as the engine reads it, for Snapshots. The browser builds
+  // the .preflight.json file from this and compares against it locally; this
+  // route only reads the same cache /api/simulate does. No Graph call, no write.
+  app.get("/api/snapshot", async (_req, reply) => {
+    try {
+      const tenant = await loadTenantData();
+      const demo = getMode() === "demo";
+      // The GUID the token was issued for, not TENANT_ID, which may be a domain.
+      const tenantId = demo ? DEMO_TENANT_ID : getResolvedTenantId();
+      return { mode: demo ? "demo" : "connected", ...(tenantId ? { tenantId } : {}), tenant };
     } catch (err) {
       app.log.error(err);
       return reply.status(502).send({ error: (err as Error).message });

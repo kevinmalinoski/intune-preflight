@@ -8,7 +8,11 @@ const ICON = (
   </svg>
 );
 
-const DEMO_NOTE = "With your own tenant connected, this opens it in the admin center.";
+const NOTES = {
+  demo: "With your own tenant connected, this opens it in the admin center.",
+  snapshot:
+    "This snapshot file doesn't say which tenant it came from, so there's no way to open its objects in the right admin center.",
+} as const;
 
 /**
  * "Open in Intune": a small mark beside a policy, app or group that opens its
@@ -35,12 +39,14 @@ export function PortalLink({
   compact?: boolean;
   className?: string;
 }) {
-  const demo = useContext(PortalDemoContext);
+  const inactive = useContext(PortalDemoContext);
   const size = compact ? "h-4 w-4" : "h-5 w-5";
   // `nodrag nopan`: inside the diagram a press here must not start a drag.
   const shape = `nodrag nopan inline-flex ${size} shrink-0 items-center justify-center rounded transition-colors`;
 
-  if (!url) return demo ? <DemoMark shape={shape} className={className} /> : null;
+  // A file's links are checked first: they are real, but for another tenant.
+  if (inactive === "snapshot") return <DemoMark shape={shape} className={className} reason="snapshot" />;
+  if (!url) return inactive ? <DemoMark shape={shape} className={className} reason={inactive} /> : null;
 
   const portal = url.startsWith("https://entra.microsoft.com/") ? "Entra" : "Intune";
   return (
@@ -64,7 +70,7 @@ export function PortalLink({
  * The mark in the sample tenant: there, and going nowhere. A note appears on
  * hover, on keyboard focus, or on a tap, since a phone has no hover.
  */
-function DemoMark({ shape, className }: { shape: string; className: string }) {
+function DemoMark({ shape, className, reason }: { shape: string; className: string; reason: "demo" | "snapshot" }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const mark = useRef<HTMLButtonElement>(null);
@@ -87,7 +93,11 @@ function DemoMark({ shape, className }: { shape: string; className: string }) {
         type="button"
         aria-disabled="true"
         // Short, because a screen reader meets one of these on every row.
-        aria-label="Open in Intune, unavailable in the sample tenant"
+        aria-label={
+          reason === "demo"
+            ? "Open in Intune, unavailable in the sample tenant"
+            : "Open in Intune, unavailable for a tenant opened from a file"
+        }
         className={`${shape} cursor-default text-slate-600 hover:text-slate-400 focus-visible:text-slate-400 ${className}`}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
@@ -110,7 +120,7 @@ function DemoMark({ shape, className }: { shape: string; className: string }) {
             style={{ top: pos.top, left: pos.left, width: 208 }}
             className="pointer-events-none fixed z-[90] rounded-md border border-ink-700 bg-ink-900 px-2 py-1.5 text-center text-[11px] leading-snug text-slate-300 shadow-xl"
           >
-            {DEMO_NOTE}
+            {NOTES[reason]}
           </div>,
           document.body
         )}

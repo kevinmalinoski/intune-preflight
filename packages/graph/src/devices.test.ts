@@ -37,6 +37,9 @@ function fakeClient(
       paths.push(`POST ${path}`);
       return post(path, body) as T;
     },
+    graphCount: async () => {
+      throw new GraphHttpError("not found", 404);
+    },
     mapWithConcurrency,
     concurrency: 4,
     resetGraphStats: () => {},

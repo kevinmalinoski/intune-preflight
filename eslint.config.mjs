@@ -13,7 +13,8 @@ import reactRefresh from "eslint-plugin-react-refresh";
  * fixes (see endpointDevice.ts).
  */
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/dist-demo/**", "**/node_modules/**", "**/*.tsbuildinfo"] },
+  // .claude/worktrees holds other checkouts of this repo (agent sessions); never lint them as part of this one.
+  { ignores: ["**/dist/**", "**/dist-demo/**", "**/node_modules/**", "**/*.tsbuildinfo", ".claude/**"] },
 
   // Every TypeScript file.
   {

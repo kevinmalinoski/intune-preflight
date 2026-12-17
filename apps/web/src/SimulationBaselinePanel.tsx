@@ -18,6 +18,7 @@ import { saveDownload } from "./download.ts";
 import { PolicyName } from "./PolicyName.tsx";
 import { SettingValue } from "./SettingValue.tsx";
 import { ExportMenu } from "./ExportMenu.tsx";
+import { SnapshotMenu } from "./SnapshotMenu.tsx";
 import { readStored, readStoredJson, writeStored } from "./storage.ts";
 import { toggled } from "./collections.ts";
 import { isCompact, subscribeLayout } from "./viewport.ts";
@@ -60,6 +61,8 @@ export function SimulationBaselinePanel({
   scope,
   onClearScope,
   onClose,
+  onCompareWithOib,
+  covered = false,
 }: {
   simulation: SimulationResult;
   groupIds: string[];
@@ -69,9 +72,15 @@ export function SimulationBaselinePanel({
   scope?: BaselineScope | null;
   onClearScope?: () => void;
   onClose: () => void;
+  /** Opens the OIB comparison. Absent where it isn't offered. */
+  onCompareWithOib?: () => void;
+  /** Something is open over the whole window (the OIB comparison): Escape isn't this panel's. */
+  covered?: boolean;
 }) {
   const [filter, setFilter] = useState("");
   const [view, setView] = useState<ViewFilter>("all");
+  /** The excluded-policies list, collapsed by default: a big tenant can exclude dozens. */
+  const [showExcluded, setShowExcluded] = useState(false);
   // Live, not read-once: resizing the window has to swap the renderer, because
   // the two are different DOM for the same rows rather than a different state.
   const compact = useSyncExternalStore(subscribeLayout, isCompact, () => false);
@@ -121,7 +130,7 @@ export function SimulationBaselinePanel({
       // An open popover is the outermost level, so it goes first. The export
       // menu dismisses itself on Escape; this only has to stay out of its way,
       // or the panel would close under an open menu.
-      if (showExportMenu) return;
+      if (showExportMenu || covered) return;
       if (showColumnPicker) {
         setShowColumnPicker(false);
         return;
@@ -132,7 +141,7 @@ export function SimulationBaselinePanel({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [scope, onClearScope, onClose, showExportMenu, showColumnPicker]);
+  }, [scope, onClearScope, onClose, showExportMenu, showColumnPicker, covered]);
 
   // Move focus into the panel when it opens and hand it back to whatever opened
   // it on close -- the "View merged baseline" button, or a node in the diagram.
@@ -520,13 +529,21 @@ export function SimulationBaselinePanel({
             {simulation.excludedPolicies.length > 0 && (
               <>
                 {" · "}
-                <span className="text-rose-400">{simulation.excludedPolicies.length} excluded</span>
+                <button
+                  onClick={() => setShowExcluded((v) => !v)}
+                  aria-expanded={showExcluded}
+                  title={showExcluded ? "Hide the excluded policies" : "Show which policies are excluded, and why"}
+                  className="text-rose-400 underline decoration-rose-400/40 underline-offset-2 hover:text-rose-300"
+                >
+                  {simulation.excludedPolicies.length} excluded
+                </button>
               </>
             )}
           </div>
           {platform !== "windows" && (
             <div className="mt-1 text-[11px] text-slate-500">Overlap detection is Windows-only for now.</div>
           )}
+          {simulation.autopatchPolicies ? <AutopatchNote simulation={simulation} /> : null}
           {simulation.crossModel.length > 0 && (
             <div className="mt-1.5 text-[11px] text-amber-300/90">
               ⚠ {simulation.crossModel.length} legacy policy collision{simulation.crossModel.length > 1 ? "s" : ""} — a
@@ -569,12 +586,22 @@ export function SimulationBaselinePanel({
         </button>
       </div>
 
-      {simulation.excludedPolicies.length > 0 && (
-        <div className="border-b border-ink-700 bg-rose-500/5 p-3">
-          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-rose-300">
-            Excluded for this selection
+      {simulation.excludedPolicies.length > 0 && showExcluded && (
+        <div className="border-b border-ink-700 bg-rose-500/5 px-3 py-2">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-rose-300">
+              Excluded for this selection
+            </span>
+            <span className="text-[11px] text-slate-500">{excludedSummary(simulation.excludedPolicies)}</span>
+            <button
+              onClick={() => setShowExcluded(false)}
+              className="ml-auto rounded px-1.5 text-[11px] text-slate-400 hover:bg-ink-800 hover:text-slate-200"
+            >
+              Hide
+            </button>
           </div>
-          <ul className="space-y-1">
+          {/* Capped, so dozens of exclusions scroll here instead of pushing the baseline off screen. */}
+          <ul className="max-h-40 space-y-1 overflow-y-auto pr-1">
             {simulation.excludedPolicies.map((p) => {
               const excludingGroups = p.excludedViaGroupIds
                 .map((id) => simulation.groups.find((g) => g.id === id)?.displayName ?? id)
@@ -629,11 +656,25 @@ export function SimulationBaselinePanel({
             Legacy collisions ({simulation.crossModel.length})
           </option>
         </select>
+        {/* The OIB comparison opens over the whole window: it is tenant-wide,
+            not this endpoint's baseline, and needs the room. Desktop layout
+            only (Kevin: built for the big screen). Its own button, apart from
+            the Snapshots menu (Kevin, 2026-12-04: "Separate buttons"). */}
+        {onCompareWithOib && !compact && (
+          <button
+            onClick={onCompareWithOib}
+            title="Compare your production Windows policies with the Open Intune Baseline, setting by setting"
+            className="rounded-md border border-ink-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-ink-800"
+          >
+            Compare with OIB…
+          </button>
+        )}
         {/* A menu rather than a button per format: three of them crowd this
             toolbar, and below lg it already wraps. Buttons rather than anchors,
             as before -- in the browser-only builds the export is bytes, not a
             URL, and building it on click is also what stops the whole
             simulation being re-serialised on every render of this panel. */}
+        <SnapshotMenu />
         <ExportMenu
           open={showExportMenu}
           onOpenChange={setShowExportMenu}
@@ -782,6 +823,43 @@ export function SimulationBaselinePanel({
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** "1 by group · 1 by filter": why the excluded policies are out, in one line. */
+function excludedSummary(excluded: SimulationResult["excludedPolicies"]): string {
+  const byFilter = excluded.filter((p) => p.excludedByFilter).length;
+  const byGroup = excluded.length - byFilter;
+  return [byGroup > 0 ? `${byGroup} by group exclusion` : "", byFilter > 0 ? `${byFilter} by filter` : ""]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Windows Autopatch is left out of conflict checks: a device sits in one ring,
+ * and Autopatch decides which. Name the ring when the endpoint's groups show it.
+ */
+function AutopatchNote({ simulation }: { simulation: SimulationResult }) {
+  const rings = (simulation.autopatchRings ?? []).map((r) => r.replace(/^windows autopatch - /i, ""));
+  const where =
+    rings.length === 1 ? (
+      <>
+        This endpoint is in Autopatch ring <span className="font-semibold text-sky-200">{rings[0]}</span>, by group
+        membership. Autopatch can move devices between rings, so confirm the ring in Intune.
+      </>
+    ) : rings.length > 1 ? (
+      <>
+        Several Autopatch ring groups are selected ({rings.join(", ")}). A real device is in one ring: select a device
+        to see which, or check it in Intune.
+      </>
+    ) : (
+      <>The device will be in one production Autopatch ring. Select a device to see which, or check it in Intune.</>
+    );
+  return (
+    <div className="mt-1.5 text-[11px] text-sky-300/90">
+      Windows Autopatch manages updates here, so its {simulation.autopatchPolicies} polic
+      {simulation.autopatchPolicies === 1 ? "y is" : "ies are"} left out of conflict checks. {where}
     </div>
   );
 }

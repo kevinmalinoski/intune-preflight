@@ -6,6 +6,94 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.0.0] — 2026-12-17
+
+### Added
+
+- **Snapshots.** Save the loaded tenant and the endpoint set up in Preflight to a local `.preflight.json` file from the **Snapshots** menu beside Export in the full merged baseline panel (desktop layout only). Nothing is uploaded. Platform script contents are masked by default (kept as a line count and fingerprint); "Include everything (unmasked)" keeps them.
+- **Snapshot health check.** Open a snapshot, typically an engineer's "best-of" from another tenant, and it becomes the reference the tenant you are signed in to is inspected against, setting by setting, never by policy name. A configuration health score per platform (the share of the reference's settings set as recommended, in an assigned policy), then each finding: Pass, Differs, Missing, Set but not assigned, or Check by hand, with what the reference recommends and what the tenant has. Laid out like OIB Compare. **Export to Excel** writes an inspection report: an Inspection sheet with the score per platform, then every finding, worst first.
+- **What changed.** A file from your own tenant also shows what changed for the endpoint saved in it: policies, settings, conflicts and apps, then and now. **Simulate endpoint groups** loads that endpoint into the cockpit.
+- **Browse a snapshot.** From the compare, browse the file's tenant as it was saved: the cockpit and the Manifest run over the file, read-only, with no Graph calls, until Close file. **Open in Intune** links open in that tenant's admin center (its tenant ID goes into the address).
+- **Compare scope.** The snapshot health check and OIB Compare share a Scope switch: **Whole tenant** (the default, every configured policy for the platform) or **Loaded in the cockpit** (only what the endpoint set up in the cockpit gets). Exports state the scope.
+- `GET /api/snapshot` on the self-hosted server: the cached tenant data, read-only.
+- **Managed endpoints per group and per policy, in the Assignment Manifest**:
+  the Groups table fills in Managed devices, Managed users and Stale columns on
+  its own. Managed devices are each group's devices enrolled in Intune, counted
+  exactly as the device picker offers them (signed in within 90 days), with
+  their share of the tenant's. Managed users are its users with an Intune
+  license. Stale is the managed devices not signed in for 30 days, which blur
+  Intune's reports. A new Policies view ranks each policy by the managed
+  devices its groups reach, less its exclusions. Read-only, and no new
+  permission: the groups are read under `Group.Read.All`, and the tenant's
+  totals use the optional `Device.Read.All` (without it the shares are left
+  out). Desktop only.
+- **Landing check, in the Assignment Manifest**: the configuration settings, compliance policies, apps and
+  platform scripts that Intune reports failing, ranked by the share of
+  targeted devices that fail. Under 5% is low, 5% to under 30% medium, 30% to
+  under 75% high, and 75% and above critical. Each row shows Intune's own
+  counts (error, conflict or failed). In progress, pending and not applicable
+  devices are shown separately and never counted as failing. So are
+  non-compliant devices: a compliance policy counts against itself only for
+  Intune's error and conflict states. Each row also shows the source policy,
+  app or script with its Open in Intune link and, for apps and scripts,
+  Intune's error codes and wording (never a script's output). Filter by
+  severity, platform and kind. It says when the data was read from Intune and
+  never guesses a cause. The sample tenant carries made-up counts so it works
+  in the demo. The data comes from the Graph beta `deviceManagement/reports`
+  actions and the platform scripts' run summaries. No new permission: if Graph
+  refuses one part, that part says why and the rest of the tool is unaffected.
+  A **Groups | Landing** switch beside Export opens the ranked list for the
+  Manifest's platform, with the critical and high counts on it. A dot after a
+  group's name counts the policies assigned directly to it that have
+  problems. In a group's expanded list, a severity badge on a failing policy
+  opens Landing filtered to that policy. New route: `GET /api/landing`.
+  Design note: `docs/design/v4-landing-check.md`.
+- **OIB Compare: line production up against the Open Intune Baseline.**
+  **Compare with OIB…** in the full merged baseline panel (the one **Open ↗**
+  opens), beside Export, opens a full-window view that compares the tenant's assigned Windows policies with the latest
+  stable release of the [Open Intune Baseline](https://github.com/SkipToTheEndpoint/OpenIntuneBaseline)
+  (OIB), setting by setting, never by policy name. It opens on a decision:
+  - **Migrate to OIB**: for each OIB policy, which of its settings production
+    already sets and in which policies, with the same value or a different
+    one, and which OIB would add; then the production settings OIB doesn't
+    cover, and per production policy whether OIB covers all, some or none of
+    it. Exports as a migration worksheet.
+  - **Audit against OIB**: every OIB setting, in the same words as the
+    snapshot health check (same value, different value, policies disagree, value
+    not comparable, configured but not assigned, missing), with a coverage
+    figure per OIB policy and overall. Only settings in assigned policies
+    count; one found only in unassigned policies is shown apart. OIB's update
+    rings count as alternatives: a ring is covered when any production ring
+    has its value, and only the best-covered ring counts overall.
+  Settings Catalog settings match on their definition id and compare option
+  ids, templates on their property, and an OMA-URI on its CSP path. The
+  matching is the same code as the snapshot health check. A value that can't
+  be compared with OIB's is reported as such, not guessed. Both modes export
+  to Excel.
+- **Pick an OIB version.** The latest stable release loads by default; **Older versions…** lists OIB's earlier Windows releases (v3.3 on) to compare with the one you deployed, and **Change version** switches after loading.
+- OIB is downloaded from GitHub in the browser when you press **Load**: OIB's
+  `releases.json` names the release, and its policy files come from
+  `raw.githubusercontent.com`. Nothing from the tenant is sent, the requests
+  carry no referrer, and Preflight doesn't bundle or redistribute OIB, which
+  is GPL-3.0. OIB is credited in the panel and in every export.
+- OIB Compare is desktop only: in the compact (phone and tablet) layout its
+  button is hidden, unless the desktop layout is switched on.
+- `GET /api/policies` (self-hosted): every policy, normalised, for the
+  comparison in the browser.
+
+### Changed
+- **Windows Autopatch is left out of conflict checks.** Autopatch puts each
+  device in one ring and moves devices between rings itself, so comparing its
+  ring policies with each other, or with your own update rings, produced
+  conflicts no device has. Their settings still show in the merged baseline,
+  and a note says so. When the endpoint's groups include an Autopatch ring
+  group (a real device selected, or a ring group picked), the note names the
+  ring; check Intune for the exact ring settings.
+- The sample tenant's Windows OIB settings carry their real Settings Catalog
+  ids and option ids, so the demo compares with a real OIB release.
+- A Settings Catalog setting keeps the value Graph stores (the option id)
+  beside its label, as `rawValue`.
+
 ## [3.3.0] — 2026-11-23
 
 Start from a real device now sets the Assignment Filters too, evaluated by

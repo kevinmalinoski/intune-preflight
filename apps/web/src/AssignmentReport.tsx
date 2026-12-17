@@ -1,5 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { AssignmentReport as Report, AssignmentReportRow, Platform } from "@intune-preflight/shared";
+import type {
+  AssignmentReport as Report,
+  AssignmentReportRow,
+  GroupEndpointCounts,
+  LandingReport,
+  Platform,
+} from "@intune-preflight/shared";
 import { api, type ManifestExportFormat } from "./api.ts";
 import { saveDownload } from "./download.ts";
 import { ExportMenu } from "./ExportMenu.tsx";
@@ -10,6 +16,20 @@ import { isCompact, subscribeLayout } from "./viewport.ts";
 import type { ClusterPolicy } from "./policyHeat.ts";
 import { GroupPolicyList } from "./GroupPolicyList.tsx";
 import { toggled } from "./collections.ts";
+import { LandingView } from "./LandingView.tsx";
+import { GroupLandingDot, SeverityDot } from "./LandingBadges.tsx";
+import { filterFindings, landingByGroup, landingByPolicy, NO_LANDING_FILTER, severityCounts } from "./landingView.ts";
+import {
+  endpointCell,
+  endpointSortValue,
+  managedShareLabel,
+  managedTitle,
+  staleTitle,
+  tenantManaged,
+  usersTitle,
+} from "./managedView.ts";
+import { DeviceFilterMenu } from "./DeviceFilterMenu.tsx";
+import { ManifestPoliciesView } from "./ManifestPoliciesView.tsx";
 
 // An endpoint is defined by its OS, so the manifest is always scoped to one --
 // a mixed-OS view mixes assignments no single device would ever see.
@@ -20,7 +40,7 @@ const OS_FILTERS: { value: Platform; label: string }[] = [
   { value: "android", label: "Android" },
 ];
 
-type SortKey = "group" | "direct" | "inherited" | "excl";
+type SortKey = "group" | "direct" | "inherited" | "excl" | "managed" | "users" | "stale";
 
 /** The sort options, for the compact layout's select — the table sorts by header click. */
 const SORT_OPTIONS: { key: SortKey; dir: "asc" | "desc"; label: string }[] = [
@@ -64,6 +84,87 @@ function SortTh({
   );
 }
 
+/** A group's Managed devices, Managed users and Stale cells. Placeholders while the counts load. */
+function EndpointCells({
+  cell,
+  counts,
+  pending,
+}: {
+  cell: ReturnType<typeof endpointCell> | undefined;
+  counts: GroupEndpointCounts | null;
+  pending: boolean;
+}) {
+  if (!counts || !cell) {
+    const mark = pending ? "…" : "";
+    const title = pending ? "Counting managed endpoints" : undefined;
+    return (
+      <>
+        {[0, 1, 2].map((i) => (
+          <td key={i} className="px-3 py-2 text-right text-slate-600" title={title}>
+            {mark}
+          </td>
+        ))}
+      </>
+    );
+  }
+  const c = cell;
+  const share = managedShareLabel(c);
+  const dash = <span className="text-slate-600">—</span>;
+  const fallback =
+    c.kind === "empty" ? (
+      <span className="text-slate-600">0</span>
+    ) : c.kind === "unknown" || c.kind === "tenantUnavailable" ? (
+      <span className="text-slate-600">?</span>
+    ) : (
+      dash
+    );
+  return (
+    <>
+      <td className="px-3 py-2 text-right tabular-nums" title={managedTitle(c, counts)}>
+        {c.kind === "counted" && c.hasDevices ? (
+          <div className="ml-auto flex w-28 flex-col items-end gap-1">
+            <span className="whitespace-nowrap">
+              <span className={c.managed > 0 ? "font-medium text-slate-100" : "text-slate-600"}>
+                {c.managed.toLocaleString()}
+              </span>
+              {share && <span className="text-slate-500"> · {share}</span>}
+            </span>
+            {c.share !== undefined && (
+              <span className="h-1 w-full overflow-hidden rounded-full bg-ink-800" aria-hidden>
+                <span
+                  className="block h-full rounded-full bg-slate-400"
+                  style={{ width: `${Math.min(100, c.share * 100)}%` }}
+                />
+              </span>
+            )}
+          </div>
+        ) : (
+          fallback
+        )}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums" title={usersTitle(c)}>
+        {c.kind === "counted" && c.hasUsers ? (
+          <span className={c.users > 0 ? "text-slate-200" : "text-slate-600"}>
+            {c.users.toLocaleString()}
+            {!c.licensed && <span className="text-slate-500">*</span>}
+          </span>
+        ) : c.kind === "allUsers" ? (
+          <span className="text-slate-400">All</span>
+        ) : (
+          fallback
+        )}
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums" title={staleTitle(counts)}>
+        {c.kind === "counted" && c.hasDevices ? (
+          <span className={c.stale > 0 ? "text-amber-300/80" : "text-slate-600"}>{c.stale.toLocaleString()}</span>
+        ) : (
+          dash
+        )}
+      </td>
+    </>
+  );
+}
+
 export function AssignmentReport({
   onSimulateGroups,
   reloadToken = 0,
@@ -89,7 +190,6 @@ export function AssignmentReport({
   // Live, not read-once: resizing has to swap table <-> cards, since the two
   // are different DOM over the same rows rather than a different state.
   const compact = useSyncExternalStore(subscribeLayout, isCompact, () => false);
-  const colCount = canSimulate ? 7 : 6;
   const [showInherited, setShowInherited] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Default to Direct, descending: the most directly-assigned groups (the real
@@ -99,6 +199,20 @@ export function AssignmentReport({
   // default) = the broadest view, matching no filter -- exactly as before.
   const [matched, setMatched] = useState<Set<string>>(new Set());
   const [showExportMenu, setShowExportMenu] = useState(false);
+  // Groups (the assignment table) or Landing (what Intune reports actually
+  // landed). Landing shares this view's platform selector.
+  const [view, setView] = useState<"groups" | "policies" | "landing">("groups");
+  const [landing, setLanding] = useState<LandingReport | null>(null);
+  const [landingError, setLandingError] = useState<string | null>(null);
+  // A policy picked from a badge in a group's expanded list: Landing opens
+  // filtered to it.
+  const [landingFocus, setLandingFocus] = useState<{ id: string; name: string } | null>(null);
+  // Managed endpoints per group: counts only, read in the background once the
+  // table has rendered, and never in its way. They cover every assigned group,
+  // so a platform switch needs no second read; a refresh recounts.
+  const [endpoints, setEndpoints] = useState<GroupEndpointCounts | null>(null);
+  const [counting, setCounting] = useState(false);
+  const [endpointsNote, setEndpointsNote] = useState<string | null>(null);
 
   // Built inside the click with nothing awaited first, as the API's synchronous
   // export helpers require -- see download.ts.
@@ -134,6 +248,74 @@ export function AssignmentReport({
       live = false;
     };
   }, [os, reloadToken]);
+
+  // Intune's status reports, read once per load and kept across platform
+  // switches: they cover the whole tenant, and the platform is a filter. Read
+  // in the background, so the group table never waits for them.
+  //
+  // Desktop only (Kevin: v4 features are "built for the big screen"): in the
+  // compact layout the Landing check is not shown and its reports are not read.
+  // The desktop-layout override counts as desktop, through isCompact().
+  const landingOn = !compact;
+  useEffect(() => {
+    if (!landingOn) return;
+    let live = true;
+    setLandingError(null);
+    api
+      .landing()
+      .then((r) => live && setLanding(r))
+      .catch((e: Error) => live && setLandingError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [reloadToken, landingOn]);
+  // Back to Groups if the window narrows while Landing is open.
+  useEffect(() => {
+    if (!landingOn) setView("groups");
+  }, [landingOn]);
+
+  // Desktop only, like the Landing check.
+  const endpointsOn = !compact;
+  const reportReady = report !== null;
+  useEffect(() => {
+    if (!endpointsOn || !reportReady) return;
+    let live = true;
+    setCounting(true);
+    setEndpointsNote(null);
+    api
+      .groupEndpoints()
+      .then((r) => {
+        if (!live) return;
+        if ("counts" in r) setEndpoints(r.counts);
+        else {
+          setEndpoints(null);
+          setEndpointsNote(r.unavailable.detail);
+        }
+      })
+      .catch((e: Error) => live && setEndpointsNote(e.message))
+      .finally(() => live && setCounting(false));
+    return () => {
+      live = false;
+    };
+  }, [endpointsOn, reportReady, reloadToken]);
+  const colCount = (canSimulate ? 7 : 6) + (endpointsOn ? 3 : 0);
+  const cells = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof endpointCell>>();
+    if (!endpoints) return m;
+    for (const o of report?.groupOverlaps ?? []) m.set(o.groupId, endpointCell(o.groupId, endpoints));
+    return m;
+  }, [endpoints, report]);
+
+  const policyLanding = useMemo(() => landingByPolicy(landing?.findings ?? []), [landing]);
+  const groupLanding = useMemo(() => landingByGroup(report?.rows ?? [], policyLanding), [report, policyLanding]);
+  const landingCounts = useMemo(
+    () => severityCounts(filterFindings(landing?.findings ?? [], { ...NO_LANDING_FILTER, platform: os })),
+    [landing, os]
+  );
+  const openLanding = (policyId: string, policyName: string) => {
+    setLandingFocus({ id: policyId, name: policyName });
+    setView("landing");
+  };
 
   const toggleChecked = (id: string) => setChecked(toggled(id));
 
@@ -324,6 +506,12 @@ export function AssignmentReport({
           return m.inherited;
         case "excl":
           return excludeCount;
+        case "managed":
+        case "users":
+        case "stale": {
+          const cell = cells.get(groupId);
+          return cell ? endpointSortValue(cell, sort.key) : -3;
+        }
         default:
           return 0;
       }
@@ -335,7 +523,7 @@ export function AssignmentReport({
       if (diff !== 0) return dir * diff;
       return a.groupName.localeCompare(b.groupName, undefined, { sensitivity: "base" });
     });
-  }, [report, search, sort, meta]);
+  }, [report, search, sort, meta, cells]);
 
   // Toggle direction on the active column; a new column starts descending for
   // the numeric hotspot columns and ascending (A→Z) for the group name.
@@ -477,6 +665,55 @@ export function AssignmentReport({
             { format: "csv", label: "CSV (.csv)", hint: "For scripts and other spreadsheets" },
           ]}
         />
+        {landingOn && (
+          <div
+            className="flex overflow-hidden rounded-md border border-ink-700 text-xs"
+            role="group"
+            aria-label="Manifest view"
+          >
+            <button
+              aria-pressed={view === "groups"}
+              onClick={() => setView("groups")}
+              className={`px-2.5 py-1.5 ${view === "groups" ? "bg-sky-500/15 text-sky-300" : "text-slate-400 hover:bg-ink-800"}`}
+            >
+              Groups
+            </button>
+            <button
+              aria-pressed={view === "policies"}
+              onClick={() => setView("policies")}
+              title="Each policy ranked by the managed endpoints it reaches"
+              className={`border-l border-ink-700 px-2.5 py-1.5 ${view === "policies" ? "bg-sky-500/15 text-sky-300" : "text-slate-400 hover:bg-ink-800"}`}
+            >
+              Policies
+            </button>
+            <button
+              aria-pressed={view === "landing"}
+              onClick={() => {
+                setLandingFocus(null);
+                setView("landing");
+              }}
+              title={`What Intune reports actually landed on ${osLabel} devices: the policies, apps and scripts failing on the devices they target.`}
+              className={`flex items-center gap-1.5 border-l border-ink-700 px-2.5 py-1.5 ${
+                view === "landing" ? "bg-sky-500/15 text-sky-300" : "text-slate-400 hover:bg-ink-800"
+              }`}
+            >
+              Landing
+              {landing === null && !landingError ? (
+                <span
+                  className="h-3 w-3 animate-spin rounded-full border border-ink-700 border-t-sky-400"
+                  aria-label="Reading Intune's status reports"
+                />
+              ) : (
+                <>
+                  {landingCounts.critical > 0 && (
+                    <SeverityDot severity="critical" n={landingCounts.critical} title="Critical" />
+                  )}
+                  {landingCounts.high > 0 && <SeverityDot severity="high" n={landingCounts.high} title="High" />}
+                </>
+              )}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* OS filter */}
@@ -493,8 +730,18 @@ export function AssignmentReport({
             {f.label}
           </button>
         ))}
+        {view === "groups" && filtersInPlay.length > 0 && (
+          <div className="ml-auto">
+            <DeviceFilterMenu
+              filters={filtersInPlay}
+              matched={matched}
+              onToggle={toggleFilter}
+              onClear={() => setMatched(new Set())}
+            />
+          </div>
+        )}
         <label
-          className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-slate-400"
+          className={`flex cursor-pointer items-center gap-1.5 text-xs text-slate-400 ${filtersInPlay.length > 0 ? "ml-3" : "ml-auto"} ${view !== "groups" ? "hidden" : ""}`}
           title="Show policies each group inherits from All Devices / All Users and implied memberships. Off = directly-assigned policies only."
         >
           <input
@@ -507,8 +754,30 @@ export function AssignmentReport({
         </label>
       </div>
 
+      {landingOn && view === "policies" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ManifestPoliciesView platform={os} reloadToken={reloadToken} />
+        </div>
+      )}
+
+      {landingOn && view === "landing" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <LandingView
+            report={landing}
+            error={landingError}
+            platform={os}
+            focus={landingFocus}
+            onClearFocus={() => setLandingFocus(null)}
+          />
+        </div>
+      )}
+
       {/* Body */}
-      <div className={`min-h-0 flex-1 overflow-y-auto px-4 py-3 ${canSimulate && checked.size > 0 ? "pb-56" : ""}`}>
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto px-4 py-3 ${canSimulate && checked.size > 0 ? "pb-56" : ""} ${
+          view !== "groups" ? "hidden" : ""
+        }`}
+      >
         <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
           <input
             value={search}
@@ -535,33 +804,30 @@ export function AssignmentReport({
           ) : (
             <span className="text-[10px] text-slate-500">Click a column header to sort · click a row to expand</span>
           )}
-          {filtersInPlay.length > 0 && (
-            <div
-              className="ml-auto flex items-center gap-1.5"
-              title="Treat the simulated device as matching an Assignment Filter, and watch every group recompute. Off (default) = the broadest view, matching no filter."
+          {endpointsOn && counting && !endpoints && (
+            <span className="text-[10px] text-slate-500" role="status">
+              Counting managed endpoints…
+            </span>
+          )}
+          {endpointsOn && endpoints && (counting || tenantManaged(endpoints) !== undefined) && (
+            <span
+              className="rounded bg-ink-800 px-2 py-0.5 text-[10px] text-slate-400"
+              title={`Counted ${new Date(endpoints.readAt).toLocaleString()}. Refresh recounts.`}
             >
-              <span className="text-[10px] uppercase tracking-wide text-slate-500">Simulate device filters</span>
-              {filtersInPlay.map((f) => {
-                const on = matched.has(f.id);
-                return (
-                  <button
-                    key={f.id}
-                    onClick={() => toggleFilter(f.id)}
-                    className={`rounded px-2 py-0.5 text-[10px] transition-colors ${
-                      on
-                        ? "bg-violet-500/30 text-violet-100 ring-1 ring-violet-400/60"
-                        : "bg-violet-500/10 text-violet-300 hover:bg-violet-500/20"
-                    }`}
-                    title={`Device ${on ? "matches" : "does not match"} “${f.name}” (${f.type}). Click to ${
-                      on ? "stop matching" : "match"
-                    } it.`}
-                  >
-                    ⛃ {f.name}
-                    {on ? " ✓" : ""}
-                  </button>
-                );
-              })}
-            </div>
+              {counting
+                ? "Recounting…"
+                : `${(tenantManaged(endpoints) ?? 0).toLocaleString()} Intune managed devices in the tenant · ${(endpoints.tenantStale ?? 0).toLocaleString()} stale`}
+            </span>
+          )}
+          {endpointsOn && endpoints?.tenantUnavailable && !counting && (
+            <span className="max-w-md text-[10px] text-amber-300" role="status">
+              {endpoints.tenantUnavailable.detail}
+            </span>
+          )}
+          {endpointsOn && endpointsNote && (
+            <span className="max-w-md text-[10px] text-amber-300" role="status">
+              {endpointsNote}
+            </span>
           )}
         </div>
 
@@ -614,6 +880,34 @@ export function AssignmentReport({
                     align="right"
                     title="Raw direct assignment edges configured in Intune (before exclude-wins). Sorts by exclude count — find the groups carved out of the most policies."
                   />
+                  {endpointsOn && (
+                    <>
+                      <SortTh
+                        label="Managed devices"
+                        col="managed"
+                        sort={sort}
+                        onSort={sortBy}
+                        align="right"
+                        title="Intune managed devices in the group, directly or through nested groups, and their share of the tenant's. Sort by it to see which groups carry the most endpoints."
+                      />
+                      <SortTh
+                        label="Managed users"
+                        col="users"
+                        sort={sort}
+                        onSort={sortBy}
+                        align="right"
+                        title="Users in the group with an Intune license."
+                      />
+                      <SortTh
+                        label="Stale"
+                        col="stale"
+                        sort={sort}
+                        onSort={sortBy}
+                        align="right"
+                        title="Of the group's managed devices, those that have not checked in with Intune for more than 30 days."
+                      />
+                    </>
+                  )}
                   <th className="px-3 py-2 font-medium">Platforms</th>
                 </tr>
               </thead>
@@ -653,6 +947,7 @@ export function AssignmentReport({
                           <div className="flex items-center gap-1.5">
                             <span className="text-slate-500">{open ? "▾" : "▸"}</span>
                             <span className="font-medium text-slate-200">{o.groupName}</span>
+                            {groupLanding.get(o.groupId) && <GroupLandingDot landing={groupLanding.get(o.groupId)!} />}
                           </div>
                         </td>
                         <td className="px-3 py-2">
@@ -675,6 +970,9 @@ export function AssignmentReport({
                             {o.excludeCount}
                           </span>
                         </td>
+                        {endpointsOn && (
+                          <EndpointCells cell={cells.get(o.groupId)} counts={endpoints} pending={counting} />
+                        )}
                         <td className="px-3 py-2">
                           <span className="text-slate-400">{o.platforms.join(", ")}</span>
                         </td>
@@ -689,6 +987,8 @@ export function AssignmentReport({
                                   item={{ row: r, inheritedFrom, implied, filteredOut }}
                                   matched={matched}
                                   onToggleFilter={toggleFilter}
+                                  landing={policyLanding.get(r.policyId)}
+                                  onOpenLanding={openLanding}
                                 />
                               ))}
                             </div>
@@ -730,6 +1030,35 @@ export function AssignmentReport({
               </dt>
               <dd>The raw assignment edges configured in Intune.</dd>
             </div>
+            {endpointsOn && endpoints && (
+              <>
+                <div className="flex gap-2">
+                  <dt className="w-24 shrink-0 font-medium text-slate-300">Managed devices</dt>
+                  <dd>
+                    Enabled devices in the group, directly or through nested groups, that are enrolled in Intune.
+                    {tenantManaged(endpoints) !== undefined &&
+                      ` The share is of the tenant's ${(tenantManaged(endpoints) ?? 0).toLocaleString()}.`}{" "}
+                    Counted across every platform and before Assignment Filters. User groups show — : they reach their
+                    users' devices.
+                  </dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="w-24 shrink-0 font-medium text-slate-300">Managed users</dt>
+                  <dd>
+                    Users in the group with an enabled Intune license.
+                    {Object.values(endpoints.groups).some((g) => (g.users ?? 0) > 0 && g.licensedUsers === undefined) &&
+                      " * Microsoft Graph would not filter by license here, so every user is counted."}
+                  </dd>
+                </div>
+                <div className="flex gap-2">
+                  <dt className="w-24 shrink-0 font-medium text-amber-300/80">Stale</dt>
+                  <dd>
+                    Of the managed devices, those that have not signed in for more than {endpoints.activeDays} days.
+                    They stay targeted, so Intune's reports count them as pending or failing.
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
 
           <p>
@@ -740,9 +1069,9 @@ export function AssignmentReport({
 
           {filtersInPlay.length > 0 && (
             <p>
-              <span className="text-violet-300">⛃ Simulate a filter:</span> click a filter chip (or the toggles up top)
-              to treat the device as matching it. Every group recomputes live, and policies the filter drops move to a
-              struck-through <span className="text-violet-300">Filtered</span> line.
+              <span className="text-violet-300">⛃ Simulate a filter:</span> click a filter chip, or tick it under Device
+              filters up top, to treat the device as matching it. Every group recomputes live, and policies the filter
+              drops move to a struck-through <span className="text-violet-300">Filtered</span> line.
             </p>
           )}
 

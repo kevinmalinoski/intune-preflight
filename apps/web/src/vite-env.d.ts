@@ -19,6 +19,9 @@ interface ImportMetaEnv {
   readonly VITE_REDIRECT_URI?: string;
 }
 
+/** The app's version, from apps/web/package.json at build time. Written into snapshot files. */
+declare const __APP_VERSION__: string;
+
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }

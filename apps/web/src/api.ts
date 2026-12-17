@@ -5,15 +5,19 @@ import type {
   DeviceSearchResponse,
   ProfileNameWarning,
   GroupSummary,
+  GroupEndpointsResponse,
+  PolicyReachResponse,
+  LandingReport,
+  IntunePolicy,
   Platform,
   SimulationResult,
   UnassignedPolicy,
 } from "@intune-preflight/shared";
-import { isWholeBaseline, type BaselineCriteria } from "@intune-preflight/engine";
+import { isWholeBaseline, type BaselineCriteria, type TenantData } from "@intune-preflight/engine";
 import { demoApi } from "./demoApi.ts";
 import type { Download } from "./download.ts";
 import { createLiveApi } from "./liveApi.ts";
-import { ensureReady, ensureSignedIn, getToken, isConfigured, isSignedIn } from "./liveSession.ts";
+import { ensureReady, ensureSignedIn, getToken, isConfigured, isSignedIn, signedInIdentity } from "./liveSession.ts";
 
 /**
  * When true, the app is the self-contained public demo: it runs the pure engine
@@ -111,6 +115,17 @@ export interface ServerStatus {
   loadedAt?: string;
 }
 
+/**
+ * The loaded tenant as the engine reads it, for Snapshots: saved to a file, or
+ * compared with one. `tenantId` is the tenant's GUID, which decides whether a
+ * file is this tenant's (see snapshotTenantMatch); the demo has none.
+ */
+export interface TenantSnapshotSource {
+  mode: "demo" | "connected";
+  tenantId?: string;
+  tenant: TenantData;
+}
+
 /** What a refresh reports back: the reload's warnings and when it finished. */
 export interface RefreshResult {
   warnings: string[];
@@ -141,6 +156,17 @@ const serverApi = {
   /** The groups a device is in, and its OS and Autopilot facts. */
   deviceMembership: (id: string) => getJson<DeviceMembershipResponse>(`/devices/${encodeURIComponent(id)}/membership`),
   unassignedPolicies: () => getJson<UnassignedPolicy[]>("/unassigned"),
+  /** The Landing check: Intune's own status for its profiles and apps, ranked by share failing. */
+  landing: () => getJson<LandingReport>("/landing"),
+  /** Managed endpoints per assigned group, counted on request. */
+  groupEndpoints: () => getJson<GroupEndpointsResponse>("/group-endpoints"),
+  /** The Manifest's Policies view: each policy's reach in managed devices. */
+  policyReach: (platform: Platform) => getJson<PolicyReachResponse>(`/policy-reach?platform=${platform}`),
+  /**
+   * Every policy in the tenant, normalised. For the OIB comparison, which runs
+   * in the tab because the OIB release it compares with is fetched there.
+   */
+  policies: () => getJson<IntunePolicy[]>("/policies"),
   assignmentReport: (platform?: Platform) =>
     getJson<AssignmentReport>(`/reports/assignments${platform ? `?platform=${platform}` : ""}`),
   // The backend answers these with a Content-Disposition, so the browser saves
@@ -157,6 +183,8 @@ const serverApi = {
   },
   simulate: (inputs: SimulationInputs, signal?: AbortSignal) =>
     getJson<SimulationResult>(`/simulate?${simulationQuery(inputs)}`, signal),
+  /** The server's cached tenant. Read-only, like every other route. */
+  snapshotSource: () => getJson<TenantSnapshotSource>("/snapshot"),
   simulateExport: (
     inputs: SimulationInputs,
     format: SimulationExportFormat,
@@ -167,20 +195,57 @@ const serverApi = {
   }),
 };
 
+export type Api = typeof serverApi;
+
 /**
- * The active API: the live (delegated-auth) implementation, the static public
+ * The home API: the live (delegated-auth) implementation, the static public
  * demo's in-browser one, or the server-backed one. Both flags fold to constants
  * at build time, so each build ships only the implementation it chose -- the
- * server build carries no MSAL and no engine-over-sample-data, and the demo
- * bundle is byte-for-byte what it was before the live mode existed.
+ * server build carries no MSAL and no engine-over-sample-data.
  *
  * All three are real TypeScript, so each alternative is structurally checked
  * against the server surface by this one annotation -- a drift between them is a
  * build error rather than a runtime surprise. That is what has kept `demoApi`
  * honest, and it is now what keeps `liveApi` honest too.
+ *
+ * "Home" because Snapshots' review mode can put a tenant from a file in front
+ * of it for a while (see `api` below). Anything about the app's own data
+ * source -- health, the mode switch, refresh, "my tenant" in a comparison --
+ * uses this directly, so it is never answered by the file.
  */
-export const api: typeof serverApi = LIVE_MODE
-  ? createLiveApi({ ensureReady, getToken, ensureSignedIn, isSignedIn, isConfigured })
+export const homeApi: Api = LIVE_MODE
+  ? createLiveApi({
+      ensureReady,
+      getToken,
+      ensureSignedIn,
+      isSignedIn,
+      isConfigured,
+      tenantId: () => signedInIdentity()?.tenantId,
+    })
   : STATIC_DEMO
     ? demoApi
     : serverApi;
+
+let reviewApi: Api | null = null;
+
+/**
+ * Puts a tenant opened from a snapshot file in front of the home API, or
+ * takes it away again (`null`). The views read through `api`, so after the
+ * caller remounts them they show the file's tenant -- in every build, since
+ * the file is served by the in-browser engine and no request leaves the tab.
+ */
+export function setReviewApi(next: Api | null): void {
+  reviewApi = next;
+}
+
+/**
+ * The API the views read: the file's tenant while one is open for review,
+ * otherwise the home API. A delegating object rather than a reassigned
+ * binding, so every module's existing `import { api }` follows the switch.
+ */
+export const api: Api = Object.fromEntries(
+  (Object.keys(homeApi) as (keyof Api)[]).map((key) => [
+    key,
+    (...args: unknown[]) => ((reviewApi ?? homeApi)[key] as (...a: unknown[]) => unknown)(...args),
+  ])
+) as Api;

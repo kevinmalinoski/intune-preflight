@@ -1,19 +1,30 @@
-// In-browser implementation of the API surface for the static public demo. It
-// runs the EXACT same pure engine the backend uses (computeSimulation,
-// buildAssignmentReport, ...) over the bundled sample tenant -- no server, no
-// network, nothing leaves the browser. Only bundled when VITE_STATIC_DEMO=1;
-// tree-shaken out of the normal (server-backed) build.
+// In-browser implementation of the API surface over a tenant held in memory.
+// It runs the EXACT same pure engine the backend uses (computeSimulation,
+// buildAssignmentReport, ...) -- no server, no network, nothing leaves the
+// browser.
+//
+// Two uses: the static public demo, over the bundled sample tenant, and
+// Snapshots' review mode, over a tenant opened from a .preflight.json file.
+// Neither ever calls Microsoft Graph.
 import {
   DEVICE_LOOKUP_DEMO,
+  DEVICE_LOOKUP_SNAPSHOT,
+  type DeviceLookupUnavailable,
   type DeviceMembershipResponse,
   type DeviceSearchResponse,
+  type GroupEndpointsResponse,
+  type LandingReport,
+  type PolicyReachResponse,
   type Platform,
 } from "@intune-preflight/shared";
 import {
+  DEMO_TENANT_ID,
   assignmentReportToCsv,
   assignmentReportToXlsx,
   buildAssignmentReport,
+  buildLandingReport,
   computeSimulation,
+  demoLandingStatus,
   demoTenantData,
   listAssignmentFilters,
   listGroupSummaries,
@@ -26,11 +37,11 @@ import {
   simulationToXlsx,
   XLSX_MIME,
   type BaselineCriteria,
+  type TenantData,
 } from "@intune-preflight/engine";
-import type { SimulationExportFormat, ManifestExportFormat, SimulationInputs } from "./api.ts";
+import type { SimulationExportFormat, ManifestExportFormat, SimulationInputs, TenantSnapshotSource } from "./api.ts";
 import type { Download } from "./download.ts";
 
-const data = () => demoTenantData();
 const ok = <T>(v: T) => Promise.resolve(v);
 
 const toInputs = (i: SimulationInputs) => ({
@@ -48,37 +59,88 @@ const textFile = (mime: string, text: string): Download => ({ kind: "text", text
 /** The xlsx export is a ZIP, so it goes to the Blob as bytes rather than text. */
 const xlsxFile = (bytes: Uint8Array): Download => ({ kind: "bytes", bytes, mime: XLSX_MIME });
 
-export const demoApi = {
-  health: () => ok({ status: "ok", demo: true, hasCredentials: false, loadWarnings: [] as string[] }),
-  setMode: () => ok({ demo: true, hasCredentials: false, loadWarnings: [] as string[] }),
-  groups: () => ok(listGroupSummaries(data())),
-  filters: () => ok(listAssignmentFilters(data())),
-  profileNameWarnings: () => ok(listProfileNameWarnings(data())),
-  // The sample tenant's ids are made up; there is no device behind any of them.
-  searchDevices: (_query: string, _signal?: AbortSignal) =>
-    ok<DeviceSearchResponse>({ unavailable: DEVICE_LOOKUP_DEMO }),
-  deviceMembership: (_id: string) => ok<DeviceMembershipResponse>({ unavailable: DEVICE_LOOKUP_DEMO }),
-  unassignedPolicies: () => ok(listUnassignedPolicies(data())),
-  assignmentReport: (platform?: Platform) => ok(buildAssignmentReport(data(), platform)),
-  assignmentReportExport: (platform?: Platform, format: ManifestExportFormat = "csv") => {
-    const report = buildAssignmentReport(data(), platform);
-    return format === "xlsx"
-      ? xlsxFile(assignmentReportToXlsx(report))
-      : textFile("text/csv", assignmentReportToCsv(report));
-  },
-  refresh: () => ok({ warnings: [] as string[] }),
-  simulate: (inputs: SimulationInputs) => ok(computeSimulation(data(), toInputs(inputs))),
-  simulateExport: (inputs: SimulationInputs, format: SimulationExportFormat, criteria?: BaselineCriteria) => {
-    // Narrowed in the tab, because the tab already holds the simulation. The
-    // server build sends the criteria over the wire instead; both end up in
-    // narrowSimulation, so a filtered export is the same rows wherever it is
-    // produced.
-    const sim = narrowSimulation(computeSimulation(data(), toInputs(inputs)), criteria);
-    if (format === "xlsx") return xlsxFile(simulationToXlsx(sim));
-    if (format === "apps-xlsx") return xlsxFile(simulationAppsToXlsx(sim) ?? new Uint8Array());
-    if (format === "apps-csv") return textFile("text/csv", simulationAppsToCsv(sim) ?? "");
-    return format === "csv"
-      ? textFile("text/csv", simulationToCsv(sim))
-      : textFile("application/json", JSON.stringify(sim, null, 2));
-  },
-};
+export interface MemoryApiOptions {
+  /** What "Start from a real device" answers: there is no Graph behind an in-memory tenant. */
+  deviceLookup: DeviceLookupUnavailable;
+  /** What `snapshotSource` reports. A file keeps the mode and tenant id it was saved with. */
+  source: Omit<TenantSnapshotSource, "tenant">;
+}
+
+/** A snapshot file holds the tenant's configuration, not Intune's reports: the Landing check has nothing to read. */
+function snapshotLanding(): LandingReport {
+  const unavailable = { reason: "error" as const, detail: "A snapshot file holds no Intune reports." };
+  return {
+    findings: [],
+    profiles: { unavailable },
+    apps: { unavailable },
+    compliance: { unavailable },
+    scripts: { unavailable },
+  };
+}
+
+/** The API surface over a tenant already in memory. */
+export function createMemoryApi(data: () => TenantData, options: MemoryApiOptions) {
+  const demo = options.source.mode === "demo";
+  return {
+    health: () =>
+      ok({
+        status: "ok",
+        demo,
+        hasCredentials: false,
+        loadWarnings: [] as string[],
+        ...(demo ? {} : { loadedAt: data().loadedAt }),
+      }),
+    setMode: () => ok({ demo, hasCredentials: false, loadWarnings: [] as string[] }),
+    groups: () => ok(listGroupSummaries(data())),
+    filters: () => ok(listAssignmentFilters(data())),
+    profileNameWarnings: () => ok(listProfileNameWarnings(data())),
+    searchDevices: (_query: string, _signal?: AbortSignal) =>
+      ok<DeviceSearchResponse>({ unavailable: options.deviceLookup }),
+    deviceMembership: (_id: string) => ok<DeviceMembershipResponse>({ unavailable: options.deviceLookup }),
+    unassignedPolicies: () => ok(listUnassignedPolicies(data())),
+    landing: () =>
+      ok<LandingReport>(
+        demo ? { ...buildLandingReport(demoLandingStatus(), data()), sample: true } : snapshotLanding()
+      ),
+    // An in-memory tenant has no devices to count.
+    groupEndpoints: () => ok<GroupEndpointsResponse>({ unavailable: options.deviceLookup }),
+    policyReach: (_platform: Platform) => ok<PolicyReachResponse>({ unavailable: options.deviceLookup }),
+    policies: () => ok(data().policies),
+    assignmentReport: (platform?: Platform) => ok(buildAssignmentReport(data(), platform)),
+    assignmentReportExport: (platform?: Platform, format: ManifestExportFormat = "csv") => {
+      const report = buildAssignmentReport(data(), platform);
+      return format === "xlsx"
+        ? xlsxFile(assignmentReportToXlsx(report))
+        : textFile("text/csv", assignmentReportToCsv(report));
+    },
+    refresh: () => ok({ warnings: [] as string[] }),
+    simulate: (inputs: SimulationInputs) => ok(computeSimulation(data(), toInputs(inputs))),
+    snapshotSource: () => ok<TenantSnapshotSource>({ ...options.source, tenant: data() }),
+    simulateExport: (inputs: SimulationInputs, format: SimulationExportFormat, criteria?: BaselineCriteria) => {
+      // Narrowed in the tab, because the tab already holds the simulation. The
+      // server build sends the criteria over the wire instead; both end up in
+      // narrowSimulation, so a filtered export is the same rows wherever it is
+      // produced.
+      const sim = narrowSimulation(computeSimulation(data(), toInputs(inputs)), criteria);
+      if (format === "xlsx") return xlsxFile(simulationToXlsx(sim));
+      if (format === "apps-xlsx") return xlsxFile(simulationAppsToXlsx(sim) ?? new Uint8Array());
+      if (format === "apps-csv") return textFile("text/csv", simulationAppsToCsv(sim) ?? "");
+      return format === "csv"
+        ? textFile("text/csv", simulationToCsv(sim))
+        : textFile("application/json", JSON.stringify(sim, null, 2));
+    },
+  };
+}
+
+/** The static public demo: the bundled sample tenant. The sample's ids are made up; there is no device behind any of them. */
+// Marked pure so the server and live builds, which never reference it, drop it
+// and the sample tenant with it.
+export const demoApi = /* @__PURE__ */ createMemoryApi(demoTenantData, {
+  deviceLookup: DEVICE_LOOKUP_DEMO,
+  source: { mode: "demo", tenantId: DEMO_TENANT_ID },
+});
+
+/** Review mode: a tenant opened from a snapshot file. */
+export function createSnapshotApi(tenant: TenantData, source: Omit<TenantSnapshotSource, "tenant">) {
+  return createMemoryApi(() => tenant, { deviceLookup: DEVICE_LOOKUP_SNAPSHOT, source });
+}

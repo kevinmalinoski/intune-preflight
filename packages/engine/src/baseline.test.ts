@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AutopilotProfile, CspSetting, IntuneGroup, IntunePolicy, ResolutionRule } from "@intune-preflight/shared";
 import { UNASSIGNED_SOURCE_GROUP } from "@intune-preflight/shared";
 import {
+  assignedGroupIds,
   assignmentReportToCsv,
   assignmentReportToXlsx,
   buildAssignmentReport,
@@ -267,6 +268,110 @@ describe("computeSimulation", () => {
 
     expect(sim.layered[0]?.values.map((v) => v.value)).toEqual(["24H2", "25H2", "26H2"]);
     expect(sim.layered[0]?.values.map((v) => v.sourcePolicyName)).toEqual(["FU 24H2", "FU 25H2", "FU 26H2"]);
+  });
+
+  describe("Windows Autopatch", () => {
+    const ring = (id: string, name: string, deadline: string) =>
+      policy({ id, displayName: name, assignedGroupIds: ["g1"], settings: [setting("wu:deadline", deadline)] });
+    const run = (...policies: IntunePolicy[]) =>
+      computeSimulation(tenant({ groups: [group("g1")], policies }), { selectedGroupIds: ["g1"], platform: "windows" });
+
+    it("leaves Autopatch rings out of conflicts and overlaps, and counts them for the note", () => {
+      const sim = run(
+        ring("r1", "Windows Autopatch Update Policy - Ring1", "2"),
+        ring("r2", "Windows Autopatch Update Policy - Ring2", "5"),
+        ring("r3", "Windows Autopatch Update Policy - Ring3", "5"),
+        ring("own", "End User - Device Update Policy", "7")
+      );
+      expect(sim.conflicts).toEqual([]);
+      expect(sim.overlaps).toEqual([]);
+      expect(sim.layered).toEqual([]);
+      expect(sim.autopatchPolicies).toBe(3);
+      expect(sim.autopatchRings).toEqual([]);
+      // The customer's own ring is the row shown, unflagged.
+      expect(sim.settings.map((x) => [x.sourcePolicyId, x.value, x.conflicted])).toEqual([["own", "7", undefined]]);
+    });
+
+    it("still shows a setting only Autopatch configures, and still checks other policies", () => {
+      const sim = run(
+        ring("r1", "Windows Autopatch Update Policy - Ring1", "2"),
+        ring("a", "My ring A", "3"),
+        ring("b", "My ring B", "4")
+      );
+      expect(sim.conflicts.map((c) => c.values.map((v) => v.sourcePolicyId))).toEqual([["a", "b"]]);
+      expect(run(ring("r1", "Windows Autopatch - Ring1", "2")).settings).toHaveLength(1);
+      expect(run(ring("a", "My ring A", "3")).autopatchPolicies).toBeUndefined();
+    });
+
+    it("names the Autopatch ring groups the endpoint is in", () => {
+      const sim = computeSimulation(
+        tenant({
+          groups: [
+            group("g1", { displayName: "Windows Autopatch - Ring2" }),
+            group("g2", { displayName: "Windows Autopatch - Devices All" }),
+            group("g3", { displayName: "Windows Autopatch - Parent Group" }),
+          ],
+          policies: [
+            policy({
+              id: "r2",
+              displayName: "Windows Autopatch Update Policy - Windows Autopatch - Ring2",
+              assignedGroupIds: ["g1"],
+              settings: [setting("wu:deadline", "2")],
+            }),
+          ],
+        }),
+        { selectedGroupIds: ["g3", "g2", "g1"], platform: "windows" }
+      );
+      expect(sim.autopatchRings).toEqual(["Windows Autopatch - Ring2"]);
+    });
+  });
+
+  describe("App Control for Business", () => {
+    const AC = "device_vendor_msft_policy_config_applicationcontrolv2_";
+    const build = (kind: "built_in_controls" | "upload_xml"): CspSetting => ({
+      ...setting(`${AC}buildoptions`, kind === "upload_xml" ? "XML upload" : "Built-in controls"),
+      rawValue: `${AC}buildoptions_${kind}_selected`,
+    });
+    const builtIn = (id: string, audit: string) =>
+      policy({
+        id,
+        kind: "settingsCatalog",
+        assignedGroupIds: ["g1"],
+        settings: [build("built_in_controls"), setting(`${AC}auditmode`, audit)],
+      });
+    const xml = (id: string, body: string) =>
+      policy({
+        id,
+        kind: "settingsCatalog",
+        assignedGroupIds: ["g1"],
+        settings: [build("upload_xml"), setting(`${AC}xmlupload`, body)],
+      });
+    const run = (...policies: IntunePolicy[]) =>
+      computeSimulation(tenant({ groups: [group("g1")], policies }), { selectedGroupIds: ["g1"], platform: "windows" });
+
+    it("layers a Built-in base and XML policies as separate policies, never a conflict or an overlap", () => {
+      const sim = run(builtIn("base", "Enabled"), xml("audit", "<SiPolicy a/>"), xml("supp", "<SiPolicy b/>"));
+      expect(sim.conflicts).toEqual([]);
+      expect(sim.overlaps).toEqual([]);
+      expect(sim.layered.map((l) => [l.settingId, l.rule])).toEqual([
+        [`${AC}buildoptions`, "separate-policies"],
+        [`${AC}xmlupload`, "separate-policies"],
+      ]);
+    });
+
+    it("calls two Built-in profiles that disagree a conflict: they share one policy ID", () => {
+      const sim = run(builtIn("a", "Enabled"), builtIn("b", "Disabled"), xml("x", "<SiPolicy/>"));
+      expect(sim.conflicts.map((c) => c.settingId)).toEqual([`${AC}auditmode`]);
+      // Creation type differs only because of the XML policy, so it stays layered.
+      expect(sim.overlaps).toEqual([]);
+      expect(sim.layered.map((l) => l.settingId)).toEqual([`${AC}buildoptions`]);
+    });
+
+    it("counts two identical Built-in profiles as an overlap", () => {
+      const sim = run(builtIn("a", "Enabled"), builtIn("b", "Enabled"));
+      expect(sim.conflicts).toEqual([]);
+      expect(sim.overlaps.map((o) => o.settingId).sort()).toEqual([`${AC}auditmode`, `${AC}buildoptions`]);
+    });
   });
 
   it("reports compliance policies that disagree as layered, under the most-restrictive rule", () => {
@@ -673,5 +778,17 @@ describe("the xlsx and CSV exports describe the same report", () => {
       expect(sheet).toContain(`>${column}<`);
     }
     expect(sheet).toContain(">enabled<");
+  });
+});
+
+describe("assignedGroupIds", () => {
+  it("lists every assigned group once, across platforms, the virtual targets included", async () => {
+    const { demoTenantData } = await import("./demo/demoTenant.js");
+    const data = demoTenantData();
+    const ids = assignedGroupIds(data);
+    expect(new Set(ids).size).toBe(ids.length);
+    const everyPlatform = new Set(buildAssignmentReport(data).rows.map((r) => r.groupId));
+    expect(new Set(ids)).toEqual(everyPlatform);
+    expect(ids).toContain(VIRTUAL_GROUP_ALL_DEVICES.id);
   });
 });

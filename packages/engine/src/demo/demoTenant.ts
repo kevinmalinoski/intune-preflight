@@ -16,7 +16,10 @@ import { cspAreaForDefinition, VIRTUAL_GROUP_ALL_DEVICES, VIRTUAL_GROUP_ALL_USER
 // (github.com/SkipToTheEndpoint/OpenIntuneBaseline, Windows v3.8 / macOS v1.0),
 // so the demo reads like a real hardened tenant to any Intune admin. Only the
 // grouping/assignment layer and two clearly-labelled "CORP" override policies are
-// authored, to exercise the tool's features on real settings:
+// authored, to exercise the tool's features on real settings. The Windows OIB
+// settings carry their real Settings Catalog definition ids (and, through
+// RAW_VALUES, their option ids), so the OIB comparison matches them exactly as
+// it would a connected tenant's:
 //   * a genuine conflict   (Defender Cloud Block Level: OIB "High" vs a corp
 //                            override "Zero tolerance blocking level")
 //   * an overlap           (Defender real-time monitoring set the same in two policies)
@@ -34,12 +37,129 @@ import { cspAreaForDefinition, VIRTUAL_GROUP_ALL_DEVICES, VIRTUAL_GROUP_ALL_USER
 
 const ALL_DEVICES = VIRTUAL_GROUP_ALL_DEVICES.id;
 const ALL_USERS = VIRTUAL_GROUP_ALL_USERS.id;
+/**
+ * The raw value behind a sample setting's label, for the settings that came
+ * from the Open Intune Baseline. A connected tenant's Settings Catalog setting
+ * carries both: the label it shows ("Allowed") and the option id Graph stores
+ * ("..._allowarchivescanning_1", `CspSetting.rawValue`). The OIB comparison
+ * matches on the option id, because OIB's own exports have no labels, so the
+ * sample needs them too or nothing in it could match a real OIB release.
+ *
+ * Keyed by setting id, then by the label used below. A value starting with "_"
+ * is an option suffix (the id is prepended); anything else is the raw value
+ * itself, as for the legacy compliance properties. Option ids are the ones OIB
+ * windows-v4.0.1 uses for that label. A setting or label not listed here has no
+ * raw value, and compares by its label.
+ */
+const RAW_VALUES: Record<string, Record<string, string>> = {
+  device_vendor_msft_policy_config_defender_allowrealtimemonitoring: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_allowcloudprotection: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_allowbehaviormonitoring: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_cloudblocklevel: { High: "_2", "Zero tolerance blocking level": "_6" },
+  device_vendor_msft_policy_config_defender_allowarchivescanning: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_allowscanningnetworkfiles: { Allowed: "_1" },
+  device_vendor_msft_policy_config_defender_allowemailscanning: { Allowed: "_1" },
+  vendor_msft_defender_configuration_tamperprotection_options: { On: "_0" },
+  device_vendor_msft_policy_config_windowsdefendersecuritycenter_hidewindowssecuritynotificationareacontrol: {
+    Disabled: "_0",
+  },
+  device_vendor_msft_policy_config_windowsdefendersecuritycenter_disableenhancednotifications: { Disabled: "_1" },
+  device_vendor_msft_defender_configuration_enablefilehashcomputation: { Enabled: "_1" },
+  device_vendor_msft_defender_configuration_hideexclusionsfromlocaladmins: { Enabled: "_1" },
+  device_vendor_msft_defender_configuration_hideexclusionsfromlocalusers: { Enabled: "_1" },
+  device_vendor_msft_defender_configuration_enableconvertwarntoblock: { Enabled: "_1" },
+  device_vendor_msft_policy_config_defender_enablecontrolledfolderaccess: { "Audit Mode": "_2" },
+  device_vendor_msft_bitlocker_requiredeviceencryption: { Enabled: "_1" },
+  device_vendor_msft_bitlocker_systemdrivesencryptiontype: { Enabled: "_1" },
+  device_vendor_msft_bitlocker_systemdrivesrequirestartupauthentication: { Enabled: "_1" },
+  device_vendor_msft_bitlocker_encryptionmethodbydrivetype: { Enabled: "_1" },
+  device_vendor_msft_bitlocker_configurerecoverypasswordrotation: { "Refresh on for Entra ID-joined devices": "_1" },
+  device_vendor_msft_bitlocker_systemdrivesdisallowstandarduserscanchangepin: { Enabled: "_1" },
+  vendor_msft_firewall_mdmstore_domainprofile_enablefirewall: { True: "_true" },
+  vendor_msft_firewall_mdmstore_privateprofile_enablefirewall: { True: "_true" },
+  vendor_msft_firewall_mdmstore_publicprofile_enablefirewall: { True: "_true" },
+  vendor_msft_firewall_mdmstore_global_disablestatefulftp: { True: "_true" },
+  device_vendor_msft_policy_config_audit_objectaccess_auditfilteringplatformconnection: { Failure: "_2" },
+  device_vendor_msft_passportforwork_biometrics_facialfeaturesuseenhancedantispoofing: { Enabled: "_true" },
+  device_vendor_msft_policy_config_mssecurityguide_configuresmbv1clientdriver: { Enabled: "_1" },
+  device_vendor_msft_policy_config_mssecurityguide_configuresmbv1server: { Disabled: "_0" },
+  device_vendor_msft_policy_config_windowspowershell_turnonpowershellscriptblocklogging: { Enabled: "_1" },
+  device_vendor_msft_policy_config_remotemanagement_allowbasicauthentication_client: { Disabled: "_0" },
+  device_vendor_msft_policy_config_remotemanagement_allowbasicauthentication_service: { Disabled: "_0" },
+  device_vendor_msft_policy_config_autoplay_turnoffautoplay: { Enabled: "_1" },
+  device_vendor_msft_policy_config_admx_windowsexplorer_enablesmartscreen: { Enabled: "_1" },
+  device_vendor_msft_policy_config_internetexplorer_disableinternetexplorerapp_v2: { Enabled: "_1" },
+  device_vendor_msft_policy_config_admx_credssp_allowencryptionoracle: { Enabled: "_1" },
+  device_vendor_msft_policy_config_admx_sharing_disablehomegroup: { Enabled: "_1" },
+  device_vendor_msft_policy_config_connectivity_allowphonepclinking: { Block: "_0" },
+  device_vendor_msft_policy_config_remoteassistance_solicitedremoteassistance: { Disabled: "_0" },
+  "device_vendor_msft_policy_config_microsoft_edgeupdates.2~policy~microsoft_edge_downloadrestrictions": {
+    Enabled: "_1",
+  },
+  "device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_importsavedpasswords": { Disabled: "_0" },
+  "device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_importpaymentinfo": { Disabled: "_0" },
+  "device_vendor_msft_policy_config_microsoft_edgev78diff~policy~microsoft_edge_adssettingforintrusiveadssites": {
+    Enabled: "_1",
+  },
+  "device_vendor_msft_policy_config_microsoft_edgev80diff~policy~microsoft_edge_personalizationreportingenabled": {
+    Disabled: "_0",
+  },
+  "device_vendor_msft_policy_config_microsoft_edgev92~policy~microsoft_edge_internetexplorerintegrationreloadiniemodeallowed":
+    { Disabled: "_0" },
+  "device_vendor_msft_policy_config_secguidev22h2~policy~cat_secguide_pol_secguide_a001_block_flash": { Enabled: "_1" },
+  "device_vendor_msft_policy_config_secguidev22h2~policy~cat_secguide_pol_secguide_legacy_jscript": { Enabled: "_1" },
+  "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_addonmanagement":
+    { Enabled: "_1" },
+  "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_consistentmimehandling":
+    { Enabled: "_1" },
+  "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_localmachinezonelockdownsecurity":
+    { Enabled: "_1" },
+  device_vendor_msft_policy_config_admx_w32time_w32time_policy_configure_ntpclient: { Enabled: "_1" },
+  device_vendor_msft_policy_config_admx_w32time_w32time_policy_enable_ntpclient: { Enabled: "_1" },
+  device_vendor_msft_policy_config_abovelock_allowcortanaabovelock: { Block: "_0" },
+  device_vendor_msft_policy_config_devicelock_preventenablinglockscreencamera: { Enabled: "_1" },
+  device_vendor_msft_policy_config_devicelock_preventlockscreenslideshow: { Enabled: "_1" },
+  device_vendor_msft_policy_config_windowslogon_disablelockscreenappnotifications: { Enabled: "_1" },
+  device_vendor_msft_policy_config_deliveryoptimization_dodownloadmode: {
+    "HTTP blended with peering behind the same NAT": "_1",
+  },
+  device_vendor_msft_policy_config_deliveryoptimization_dorestrictpeerselectionby: { "Local discovery (DNS-SD)": "_2" },
+  device_vendor_msft_policy_config_deliveryoptimization_dogroupidsource: { "Entra ID Tenant ID": "_5" },
+  device_vendor_msft_defender_configuration_engineupdateschannel: {
+    "Current Channel (Preview)": "_3",
+    "Current Channel (Broad)": "_5",
+  },
+  device_vendor_msft_defender_configuration_platformupdateschannel: {
+    "Current Channel (Preview)": "_3",
+    "Current Channel (Broad)": "_5",
+  },
+  device_vendor_msft_defender_configuration_securityintelligenceupdateschannel: {
+    "Not configured": "_0",
+    Current: "_5",
+  },
+  "windows10CompliancePolicy:bitLockerEnabled": { Require: "true" },
+  "windows10CompliancePolicy:secureBootEnabled": { Require: "true" },
+  "windows10CompliancePolicy:codeIntegrityEnabled": { Require: "true" },
+  "windows10CompliancePolicy:activeFirewallRequired": { Require: "true" },
+  "windows10CompliancePolicy:antivirusRequired": { Require: "true" },
+  "windows10CompliancePolicy:antiSpywareRequired": { Require: "true" },
+  "windows10CompliancePolicy:rtpEnabled": { Require: "true" },
+};
+
+function rawValueFor(settingId: string, value: string): string | undefined {
+  const raw = RAW_VALUES[settingId]?.[value];
+  if (raw === undefined) return undefined;
+  return raw.startsWith("_") ? `${settingId}${raw}` : raw;
+}
+
 const s = (settingId: string, cspArea: string, displayName: string, value: string, cspPath?: string): CspSetting => ({
   settingId,
   cspArea,
   displayName,
   value,
   cspPath,
+  rawValue: rawValueFor(settingId, value),
 });
 
 /**
@@ -126,16 +246,46 @@ const policies: IntunePolicy[] = [
     // in the simulator drops it (exclude wins), so the filter interaction is visible.
     assignmentFilters: [{ groupId: ALL_DEVICES, filterId: "flt-corp-owned", filterType: "exclude" }],
     settings: [
-      s("defender.allowrealtimemonitoring", "Defender", "Allow Realtime Monitoring", "Allowed"),
-      s("defender.allowcloudprotection", "Defender", "Allow Cloud Protection", "Allowed"),
-      s("defender.allowbehaviormonitoring", "Defender", "Allow Behavior Monitoring", "Allowed"),
-      s("defender.cloudblocklevel", "Defender", "Cloud Block Level", "High"),
-      s("defender.cloudextendedtimeout", "Defender", "Cloud Extended Timeout", "50"),
-      s("defender.avgcpuloadfactor", "Defender", "Avg CPU Load Factor", "50"),
-      s("defender.allowarchivescanning", "Defender", "Allow Archive Scanning", "Allowed"),
-      s("defender.allowfullscanremovable", "Defender", "Allow Full Scan Removable Drive Scanning", "Allowed"),
-      s("defender.allowscanningnetworkfiles", "Defender", "Allow Scanning Network Files", "Allowed"),
-      s("defender.allowemailscanning", "Defender", "Allow Email Scanning", "Allowed"),
+      s(
+        "device_vendor_msft_policy_config_defender_allowrealtimemonitoring",
+        "Defender",
+        "Allow Realtime Monitoring",
+        "Allowed"
+      ),
+      s(
+        "device_vendor_msft_policy_config_defender_allowcloudprotection",
+        "Defender",
+        "Allow Cloud Protection",
+        "Allowed"
+      ),
+      s(
+        "device_vendor_msft_policy_config_defender_allowbehaviormonitoring",
+        "Defender",
+        "Allow Behavior Monitoring",
+        "Allowed"
+      ),
+      s("device_vendor_msft_policy_config_defender_cloudblocklevel", "Defender", "Cloud Block Level", "High"),
+      s("device_vendor_msft_policy_config_defender_cloudextendedtimeout", "Defender", "Cloud Extended Timeout", "50"),
+      s("device_vendor_msft_policy_config_defender_avgcpuloadfactor", "Defender", "Avg CPU Load Factor", "50"),
+      s(
+        "device_vendor_msft_policy_config_defender_allowarchivescanning",
+        "Defender",
+        "Allow Archive Scanning",
+        "Allowed"
+      ),
+      s(
+        "device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning",
+        "Defender",
+        "Allow Full Scan Removable Drive Scanning",
+        "Allowed"
+      ),
+      s(
+        "device_vendor_msft_policy_config_defender_allowscanningnetworkfiles",
+        "Defender",
+        "Allow Scanning Network Files",
+        "Allowed"
+      ),
+      s("device_vendor_msft_policy_config_defender_allowemailscanning", "Defender", "Allow Email Scanning", "Allowed"),
     ],
   },
   {
@@ -147,15 +297,20 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("defender.tamperprotection", "Windows Security Experience", "Tamper Protection", "On"),
       s(
-        "defender.hidesecuritynotifarea",
+        "vendor_msft_defender_configuration_tamperprotection_options",
+        "Windows Security Experience",
+        "Tamper Protection",
+        "On"
+      ),
+      s(
+        "device_vendor_msft_policy_config_windowsdefendersecuritycenter_hidewindowssecuritynotificationareacontrol",
         "Windows Security Experience",
         "Hide Windows Security Notification Area Control",
         "Disabled"
       ),
       s(
-        "defender.disableenhancednotifications",
+        "device_vendor_msft_policy_config_windowsdefendersecuritycenter_disableenhancednotifications",
         "Windows Security Experience",
         "Disable Enhanced Notifications",
         "Disabled"
@@ -171,10 +326,30 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("defender.enablefilehashcomputation", "Defender", "Enable File Hash Computation", "Enabled"),
-      s("defender.hideexclusionslocaladmins", "Defender", "Hide Exclusions From Local Admins", "Enabled"),
-      s("defender.hideexclusionslocalusers", "Defender", "Hide Exclusions From Local Users", "Enabled"),
-      s("defender.convertwarntoblock", "Defender", "Enable Convert Warn To Block", "Enabled"),
+      s(
+        "device_vendor_msft_defender_configuration_enablefilehashcomputation",
+        "Defender",
+        "Enable File Hash Computation",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_hideexclusionsfromlocaladmins",
+        "Defender",
+        "Hide Exclusions From Local Admins",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_hideexclusionsfromlocalusers",
+        "Defender",
+        "Hide Exclusions From Local Users",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_enableconvertwarntoblock",
+        "Defender",
+        "Enable Convert Warn To Block",
+        "Enabled"
+      ),
     ],
   },
   {
@@ -187,7 +362,12 @@ const policies: IntunePolicy[] = [
     assignmentFilters: [],
     settings: [
       s("defender.asrrules", "Defender", "Attack Surface Reduction Rules", "Configured"),
-      s("defender.controlledfolderaccess", "Defender", "Enable Controlled Folder Access", "Audit Mode"),
+      s(
+        "device_vendor_msft_policy_config_defender_enablecontrolledfolderaccess",
+        "Defender",
+        "Enable Controlled Folder Access",
+        "Audit Mode"
+      ),
     ],
   },
   {
@@ -199,33 +379,33 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("bitlocker.requiredeviceencryption", "BitLocker", "Require Device Encryption", "Enabled"),
+      s("device_vendor_msft_bitlocker_requiredeviceencryption", "BitLocker", "Require Device Encryption", "Enabled"),
       s(
-        "bitlocker.enforceencryptiontype",
+        "device_vendor_msft_bitlocker_systemdrivesencryptiontype",
         "Operating System Drives",
         "Enforce drive encryption type on operating system drives",
         "Enabled"
       ),
       s(
-        "bitlocker.requirestartupauth",
+        "device_vendor_msft_bitlocker_systemdrivesrequirestartupauthentication",
         "Operating System Drives",
         "Require additional authentication at startup",
         "Enabled"
       ),
       s(
-        "bitlocker.encryptionmethod",
+        "device_vendor_msft_bitlocker_encryptionmethodbydrivetype",
         "BitLocker Drive Encryption",
         "Choose drive encryption method and cipher strength (Windows 10 [Version 1511] and later)",
         "Enabled"
       ),
       s(
-        "bitlocker.recoveryrotation",
+        "device_vendor_msft_bitlocker_configurerecoverypasswordrotation",
         "BitLocker",
         "Configure Recovery Password Rotation",
         "Refresh on for Entra ID-joined devices"
       ),
       s(
-        "bitlocker.disallowstdpinchange",
+        "device_vendor_msft_bitlocker_systemdrivesdisallowstandarduserscanchangepin",
         "Operating System Drives",
         "Disallow standard users from changing the PIN or password",
         "Enabled"
@@ -241,11 +421,31 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("firewall.domain", "Firewall", "Enable Domain Network Firewall", "True"),
-      s("firewall.private", "Firewall", "Enable Private Network Firewall", "True"),
-      s("firewall.public", "Firewall", "Enable Public Network Firewall", "True"),
-      s("firewall.statefulftp", "Firewall", "Disable Stateful Ftp", "True"),
-      s("firewall.auditfpconn", "Auditing", "Object Access Audit Filtering Platform Connection", "Failure"),
+      s(
+        "vendor_msft_firewall_mdmstore_domainprofile_enablefirewall",
+        "Firewall",
+        "Enable Domain Network Firewall",
+        "True"
+      ),
+      s(
+        "vendor_msft_firewall_mdmstore_privateprofile_enablefirewall",
+        "Firewall",
+        "Enable Private Network Firewall",
+        "True"
+      ),
+      s(
+        "vendor_msft_firewall_mdmstore_publicprofile_enablefirewall",
+        "Firewall",
+        "Enable Public Network Firewall",
+        "True"
+      ),
+      s("vendor_msft_firewall_mdmstore_global_disablestatefulftp", "Firewall", "Disable Stateful Ftp", "True"),
+      s(
+        "device_vendor_msft_policy_config_audit_objectaccess_auditfilteringplatformconnection",
+        "Auditing",
+        "Object Access Audit Filtering Platform Connection",
+        "Failure"
+      ),
     ],
   },
   {
@@ -257,7 +457,12 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("whfb.antispoofing", "Windows Hello For Business", "Facial Features Use Enhanced Anti Spoofing", "Enabled"),
+      s(
+        "device_vendor_msft_passportforwork_biometrics_facialfeaturesuseenhancedantispoofing",
+        "Windows Hello For Business",
+        "Facial Features Use Enhanced Anti Spoofing",
+        "Enabled"
+      ),
       s("whfb.devicescoped", "Windows Hello For Business", "Device-scoped settings", "Not configured"),
     ],
   },
@@ -270,23 +475,78 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("hardening.smb1client", "MS Security Guide", "Configure SMB v1 client driver", "Enabled"),
-      s("hardening.smb1server", "MS Security Guide", "Configure SMB v1 server", "Disabled"),
-      s("hardening.pssblocklogging", "Windows PowerShell", "Turn on PowerShell Script Block Logging", "Enabled"),
-      s("hardening.winrmclientbasicauth", "WinRM Client", "Allow Basic authentication", "Disabled"),
-      s("hardening.winrmservicebasicauth", "WinRM Service", "Allow Basic authentication", "Disabled"),
-      s("hardening.turnoffautoplay", "AutoPlay Policies", "Turn off Autoplay", "Enabled"),
-      s("hardening.smartscreenexplorer", "File Explorer", "Configure Windows Defender SmartScreen", "Enabled"),
       s(
-        "hardening.ie11standalone",
+        "device_vendor_msft_policy_config_mssecurityguide_configuresmbv1clientdriver",
+        "MS Security Guide",
+        "Configure SMB v1 client driver",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_mssecurityguide_configuresmbv1server",
+        "MS Security Guide",
+        "Configure SMB v1 server",
+        "Disabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_windowspowershell_turnonpowershellscriptblocklogging",
+        "Windows PowerShell",
+        "Turn on PowerShell Script Block Logging",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_remotemanagement_allowbasicauthentication_client",
+        "WinRM Client",
+        "Allow Basic authentication",
+        "Disabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_remotemanagement_allowbasicauthentication_service",
+        "WinRM Service",
+        "Allow Basic authentication",
+        "Disabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_autoplay_turnoffautoplay",
+        "AutoPlay Policies",
+        "Turn off Autoplay",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_admx_windowsexplorer_enablesmartscreen",
+        "File Explorer",
+        "Configure Windows Defender SmartScreen",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_internetexplorer_disableinternetexplorerapp_v2",
         "Internet Explorer",
         "Disable Internet Explorer 11 as a standalone browser",
         "Enabled"
       ),
-      s("hardening.encryptionoracle", "Credentials Delegation", "Encryption Oracle Remediation", "Enabled"),
-      s("hardening.homegroup", "HomeGroup", "Prevent the computer from joining a homegroup", "Enabled"),
-      s("hardening.phonepclinking", "Connectivity", "Allow Phone PC Linking", "Block"),
-      s("hardening.solicitedra", "Remote Assistance", "Configure Solicited Remote Assistance", "Disabled"),
+      s(
+        "device_vendor_msft_policy_config_admx_credssp_allowencryptionoracle",
+        "Credentials Delegation",
+        "Encryption Oracle Remediation",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_admx_sharing_disablehomegroup",
+        "HomeGroup",
+        "Prevent the computer from joining a homegroup",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_connectivity_allowphonepclinking",
+        "Connectivity",
+        "Allow Phone PC Linking",
+        "Block"
+      ),
+      s(
+        "device_vendor_msft_policy_config_remoteassistance_solicitedremoteassistance",
+        "Remote Assistance",
+        "Configure Solicited Remote Assistance",
+        "Disabled"
+      ),
     ],
   },
   {
@@ -298,18 +558,38 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("edge.downloadrestrictions", "Microsoft Edge", "Allow download restrictions", "Enabled"),
-      s("edge.importsavedpasswords", "Microsoft Edge", "Allow importing of saved passwords", "Disabled"),
-      s("edge.importpaymentinfo", "Microsoft Edge", "Allow importing of payment info", "Disabled"),
-      s("edge.intrusiveads", "Microsoft Edge", "Ads setting for sites with intrusive ads", "Enabled"),
       s(
-        "edge.personalizationads",
+        "device_vendor_msft_policy_config_microsoft_edgeupdates.2~policy~microsoft_edge_downloadrestrictions",
+        "Microsoft Edge",
+        "Allow download restrictions",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_importsavedpasswords",
+        "Microsoft Edge",
+        "Allow importing of saved passwords",
+        "Disabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_microsoft_edge~policy~microsoft_edge_importpaymentinfo",
+        "Microsoft Edge",
+        "Allow importing of payment info",
+        "Disabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_microsoft_edgev78diff~policy~microsoft_edge_adssettingforintrusiveadssites",
+        "Microsoft Edge",
+        "Ads setting for sites with intrusive ads",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_microsoft_edgev80diff~policy~microsoft_edge_personalizationreportingenabled",
         "Microsoft Edge",
         "Allow personalization of ads, search and news by sending browsing history to Microsoft",
         "Disabled"
       ),
       s(
-        "edge.iemodereload",
+        "device_vendor_msft_policy_config_microsoft_edgev92~policy~microsoft_edge_internetexplorerintegrationreloadiniemodeallowed",
         "Microsoft Edge",
         "Allow unconfigured sites to be reloaded in Internet Explorer mode",
         "Disabled"
@@ -325,11 +605,36 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("office.blockflash", "MS Security Guide", "Block Flash activation in Office documents", "Enabled"),
-      s("office.legacyjscript", "MS Security Guide", "Restrict legacy JScript execution for Office", "Enabled"),
-      s("office.addonmanagement", "IE Security", "Add-on Management", "Enabled"),
-      s("office.consistentmime", "IE Security", "Consistent Mime Handling", "Enabled"),
-      s("office.lmzlockdown", "IE Security", "Local Machine Zone Lockdown Security", "Enabled"),
+      s(
+        "device_vendor_msft_policy_config_secguidev22h2~policy~cat_secguide_pol_secguide_a001_block_flash",
+        "MS Security Guide",
+        "Block Flash activation in Office documents",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_secguidev22h2~policy~cat_secguide_pol_secguide_legacy_jscript",
+        "MS Security Guide",
+        "Restrict legacy JScript execution for Office",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_addonmanagement",
+        "IE Security",
+        "Add-on Management",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_consistentmimehandling",
+        "IE Security",
+        "Consistent Mime Handling",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine~l_iesecurity_l_localmachinezonelockdownsecurity",
+        "IE Security",
+        "Local Machine Zone Lockdown Security",
+        "Enabled"
+      ),
     ],
   },
   {
@@ -341,8 +646,18 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("timezone.configurentpclient", "Time Providers", "Configure Windows NTP Client", "Enabled"),
-      s("timezone.enablentpclient", "Time Providers", "Enable Windows NTP Client", "Enabled"),
+      s(
+        "device_vendor_msft_policy_config_admx_w32time_w32time_policy_configure_ntpclient",
+        "Time Providers",
+        "Configure Windows NTP Client",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_admx_w32time_w32time_policy_enable_ntpclient",
+        "Time Providers",
+        "Enable Windows NTP Client",
+        "Enabled"
+      ),
     ],
   },
   {
@@ -354,10 +669,30 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("login.cortanaabovelock", "Above Lock", "Allow Cortana Above Lock", "Block"),
-      s("login.lockscreencamera", "Personalization", "Prevent enabling lock screen camera", "Enabled"),
-      s("login.lockscreenslideshow", "Personalization", "Prevent enabling lock screen slide show", "Enabled"),
-      s("login.locknotifications", "Logon", "Turn off app notifications on the lock screen", "Enabled"),
+      s(
+        "device_vendor_msft_policy_config_abovelock_allowcortanaabovelock",
+        "Above Lock",
+        "Allow Cortana Above Lock",
+        "Block"
+      ),
+      s(
+        "device_vendor_msft_policy_config_devicelock_preventenablinglockscreencamera",
+        "Personalization",
+        "Prevent enabling lock screen camera",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_devicelock_preventlockscreenslideshow",
+        "Personalization",
+        "Prevent enabling lock screen slide show",
+        "Enabled"
+      ),
+      s(
+        "device_vendor_msft_policy_config_windowslogon_disablelockscreenappnotifications",
+        "Logon",
+        "Turn off app notifications on the lock screen",
+        "Enabled"
+      ),
     ],
   },
   {
@@ -370,20 +705,35 @@ const policies: IntunePolicy[] = [
     assignmentFilters: [],
     settings: [
       s(
-        "do.downloadmode",
+        "device_vendor_msft_policy_config_deliveryoptimization_dodownloadmode",
         "Delivery Optimization",
         "DO Download Mode",
         "HTTP blended with peering behind the same NAT"
       ),
       s(
-        "do.restrictpeerselection",
+        "device_vendor_msft_policy_config_deliveryoptimization_dorestrictpeerselectionby",
         "Delivery Optimization",
         "DO Restrict Peer Selection By",
         "Local discovery (DNS-SD)"
       ),
-      s("do.minbattery", "Delivery Optimization", "DO Min Battery Percentage Allowed To Upload", "40"),
-      s("do.groupidsource", "Delivery Optimization", "DO Group Id Source", "Entra ID Tenant ID"),
-      s("do.maxcachesize", "Delivery Optimization", "DO Max Cache Size", "20"),
+      s(
+        "device_vendor_msft_policy_config_deliveryoptimization_dominbatterypercentageallowedtoupload",
+        "Delivery Optimization",
+        "DO Min Battery Percentage Allowed To Upload",
+        "40"
+      ),
+      s(
+        "device_vendor_msft_policy_config_deliveryoptimization_dogroupidsource",
+        "Delivery Optimization",
+        "DO Group Id Source",
+        "Entra ID Tenant ID"
+      ),
+      s(
+        "device_vendor_msft_policy_config_deliveryoptimization_domaxcachesize",
+        "Delivery Optimization",
+        "DO Max Cache Size",
+        "20"
+      ),
     ],
   },
 
@@ -398,14 +748,24 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: ["grp-ring-pilot"],
     assignmentFilters: [],
     settings: [
-      s("defenderupd.enginechannel", "Defender Update controls", "Engine Updates Channel", "Current Channel (Broad)"),
       s(
-        "defenderupd.platformchannel",
+        "device_vendor_msft_defender_configuration_engineupdateschannel",
+        "Defender Update controls",
+        "Engine Updates Channel",
+        "Current Channel (Broad)"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_platformupdateschannel",
         "Defender Update controls",
         "Platform Updates Channel",
         "Current Channel (Broad)"
       ),
-      s("defenderupd.sigchannel", "Defender Update controls", "Security Intelligence Updates Channel", "Current"),
+      s(
+        "device_vendor_msft_defender_configuration_securityintelligenceupdateschannel",
+        "Defender Update controls",
+        "Security Intelligence Updates Channel",
+        "Current"
+      ),
     ],
   },
   {
@@ -417,15 +777,20 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("defenderupd.enginechannel", "Defender Update controls", "Engine Updates Channel", "Current Channel (Preview)"),
       s(
-        "defenderupd.platformchannel",
+        "device_vendor_msft_defender_configuration_engineupdateschannel",
+        "Defender Update controls",
+        "Engine Updates Channel",
+        "Current Channel (Preview)"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_platformupdateschannel",
         "Defender Update controls",
         "Platform Updates Channel",
         "Current Channel (Preview)"
       ),
       s(
-        "defenderupd.sigchannel",
+        "device_vendor_msft_defender_configuration_securityintelligenceupdateschannel",
         "Defender Update controls",
         "Security Intelligence Updates Channel",
         "Not configured"
@@ -491,9 +856,14 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("compliance.bitlocker", "Compliance", "Require BitLocker", "Require"),
-      s("compliance.secureboot", "Compliance", "Require Secure Boot to be enabled on the device", "Require"),
-      s("compliance.codeintegrity", "Compliance", "Require code integrity", "Require"),
+      s("windows10CompliancePolicy:bitLockerEnabled", "Compliance", "Require BitLocker", "Require"),
+      s(
+        "windows10CompliancePolicy:secureBootEnabled",
+        "Compliance",
+        "Require Secure Boot to be enabled on the device",
+        "Require"
+      ),
+      s("windows10CompliancePolicy:codeIntegrityEnabled", "Compliance", "Require code integrity", "Require"),
     ],
   },
   {
@@ -505,10 +875,15 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("compliance.firewall", "Compliance", "Firewall", "Require"),
-      s("compliance.antivirus", "Compliance", "Antivirus", "Require"),
-      s("compliance.antispyware", "Compliance", "Antispyware", "Require"),
-      s("compliance.rtp", "Compliance", "Microsoft Defender Antimalware real-time protection", "Require"),
+      s("windows10CompliancePolicy:activeFirewallRequired", "Compliance", "Firewall", "Require"),
+      s("windows10CompliancePolicy:antivirusRequired", "Compliance", "Antivirus", "Require"),
+      s("windows10CompliancePolicy:antiSpywareRequired", "Compliance", "Antispyware", "Require"),
+      s(
+        "windows10CompliancePolicy:rtpEnabled",
+        "Compliance",
+        "Microsoft Defender Antimalware real-time protection",
+        "Require"
+      ),
     ],
   },
 
@@ -564,9 +939,19 @@ const policies: IntunePolicy[] = [
     assignmentFilters: [],
     settings: [
       // CONFLICT with OIB AV Configuration (High vs Zero tolerance) on the same setting.
-      s("defender.cloudblocklevel", "Defender", "Cloud Block Level", "Zero tolerance blocking level"),
+      s(
+        "device_vendor_msft_policy_config_defender_cloudblocklevel",
+        "Defender",
+        "Cloud Block Level",
+        "Zero tolerance blocking level"
+      ),
       // OVERLAP with OIB AV Configuration (same value, same setting).
-      s("defender.allowrealtimemonitoring", "Defender", "Allow Realtime Monitoring", "Allowed"),
+      s(
+        "device_vendor_msft_policy_config_defender_allowrealtimemonitoring",
+        "Defender",
+        "Allow Realtime Monitoring",
+        "Allowed"
+      ),
     ],
   },
   {
@@ -699,6 +1084,7 @@ const policies: IntunePolicy[] = [
         value: "Block",
         cspPath: "./Device/Vendor/MSFT/Policy/Config/Accounts/AllowMicrosoftAccountConnection",
         cspNode: "accounts/allowmicrosoftaccountconnection",
+        rawValue: "device_vendor_msft_policy_config_accounts_allowmicrosoftaccountconnection_0",
       },
     ],
   },
@@ -726,14 +1112,24 @@ const policies: IntunePolicy[] = [
     excludedGroupIds: [],
     assignmentFilters: [],
     settings: [
-      s("defenderupd.enginechannel", "Defender Update controls", "Engine Updates Channel", "Current Channel (Staged)"),
       s(
-        "defenderupd.platformchannel",
+        "device_vendor_msft_defender_configuration_engineupdateschannel",
+        "Defender Update controls",
+        "Engine Updates Channel",
+        "Current Channel (Staged)"
+      ),
+      s(
+        "device_vendor_msft_defender_configuration_platformupdateschannel",
         "Defender Update controls",
         "Platform Updates Channel",
         "Current Channel (Staged)"
       ),
-      s("defenderupd.sigchannel", "Defender Update controls", "Security Intelligence Updates Channel", "Current"),
+      s(
+        "device_vendor_msft_defender_configuration_securityintelligenceupdateschannel",
+        "Defender Update controls",
+        "Security Intelligence Updates Channel",
+        "Current"
+      ),
     ],
   },
 

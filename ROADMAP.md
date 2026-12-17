@@ -1,21 +1,23 @@
 # Roadmap
 
-Intune Preflight is at **v3.2**. v2 finished the settings side: endpoint
+Intune Preflight is at **v4.0**. v2 finished the settings side: endpoint
 simulation, assignment resolution (include/exclude, filters, inherited All
 Devices / All Users), the Autopilot V1/V2 enrollment layer, the Windows merged
 CSP baseline with human-readable names and values, conflict / overlap /
 cross-model detection, the Assignment Manifest, and a backend-free browser
-build. v3 adds the other half of what lands on a device — its **apps** — and
-rearranges the simulator around the way it is used.
+build. v3 added the other half of what lands on a device — its **apps** — and
+rearranged the simulator around the way it is used. v4 looks past one tenant
+and past assignment: **snapshots** to compare against, the **Open Intune
+Baseline**, and what Intune reports actually **landed**.
 
 This page tracks the **honest edges that remain** and the work planned to close
 them. None of the known limitations block the core use — they're documented so you
 know exactly where to double-check against Entra and the Intune admin center. See
 [CHANGELOG.md](CHANGELOG.md) for what shipped when.
 
-**Where v3 stands.** The first v3 bet has landed: [apps for the
-endpoint](#shipped-since-v10), followed in v3.1 by links from a policy, app or
-group into the admin center. What remains is split the same way as before —
+**Where v4 stands.** v4 shipped [snapshots, OIB Compare, the Landing check
+and managed endpoint counts](#shipped-since-v10), with no new permission. What
+remains is split the same way as before —
 **maintenance**, which makes what already ships more accurate without adding a
 capability, and the **bigger bets**, each of which would change what the tool
 is and carries real design risk.
@@ -169,7 +171,8 @@ adding a capability.
   does, read a browser-mode baseline as "what this admin can see".
 - **Open in Intune for the rest** — the link is shown only where the admin-center
   address is known to be right. Still without one: Waitlist policies, Manifest
-  rows, Autopilot cards, and every profile type whose address has not been
+  rows, Autopilot cards, legacy macOS software update profiles (the admin
+  center has no page for them), and any profile type whose address has not been
   confirmed against a real tenant.
 
 ## What's next
@@ -225,6 +228,16 @@ Written down so the reasoning isn't relitigated, not as a queue.
   revisit only if the descriptive views prove it's wanted.
 
 ## Shipped since v1.0
+
+**v4.0** — **Snapshots**: save a tenant's configuration and an endpoint to a
+local file and compare a tenant against it, for example an MSP's best-of
+reference. **OIB Compare**: line production up against the latest Open Intune
+Baseline, to migrate or to audit. **Landing check**: what Intune reports
+failing, ranked by the share of targeted devices. **Managed endpoints** in the
+Assignment Manifest: Intune managed devices and licensed users per group and
+per policy. No new permission. Windows Autopatch rings are left out of conflict
+checks, and Open in Intune now covers macOS, iOS, certificates, update
+policies, drivers and Endpoint Security intents.
 
 **v3.1** — **Open in Intune**: a link beside a policy, app or group opens that
 exact object in the Intune or Entra admin center, and in the merged baseline the

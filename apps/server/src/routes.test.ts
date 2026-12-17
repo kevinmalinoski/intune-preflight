@@ -105,6 +105,23 @@ describe("GET /api/groups and /api/filters", () => {
   });
 });
 
+describe("GET /api/landing", () => {
+  it("answers with the sample tenant's made-up counts in demo mode, marked as sample", async () => {
+    const res = await get("/api/landing");
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.sample).toBe(true);
+    expect(body.readAt).toBeUndefined();
+    expect(body.findings.length).toBeGreaterThan(0);
+    expect(body.profiles.reported).toBeGreaterThan(0);
+    expect(body.apps.reported).toBeGreaterThan(0);
+    // Ranked: no finding is more severe than the one before it.
+    const order = ["critical", "high", "medium", "low"];
+    const ranks = body.findings.map((f: { severity: string }) => order.indexOf(f.severity));
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+  });
+});
+
 describe("GET /api/unassigned", () => {
   it("returns unassigned policies, and narrows to a platform when asked", async () => {
     const all = await json("/api/unassigned");
@@ -118,6 +135,17 @@ describe("GET /api/unassigned", () => {
     const bogus = await json("/api/unassigned?platform=solaris");
     const all = await json("/api/unassigned");
     expect(bogus).toEqual(all);
+  });
+});
+
+describe("GET /api/policies", () => {
+  it("returns every policy, normalised, for the OIB comparison", async () => {
+    const res = await get("/api/policies");
+    expect(res.statusCode).toBe(200);
+    const policies = JSON.parse(res.body);
+    expect(policies.length).toBeGreaterThan(10);
+    expect(policies[0]).toHaveProperty("settings");
+    expect(policies.some((p: { assignedGroupIds: string[] }) => p.assignedGroupIds.length === 0)).toBe(true);
   });
 });
 
@@ -239,6 +267,18 @@ describe("GET /api/reports/assignments", () => {
   });
 });
 
+describe("GET /api/snapshot", () => {
+  it("returns the loaded demo tenant under the demo tenant id", async () => {
+    const res = await get("/api/snapshot");
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.mode).toBe("demo");
+    expect(body.tenantId).toBe("00000000-0000-0000-0000-000000000000");
+    expect(body.tenant.policies.length).toBeGreaterThan(0);
+    expect(Array.isArray(body.tenant.groups)).toBe(true);
+  });
+});
+
 describe("POST /api/refresh", () => {
   it("reloads and reports no warnings in demo mode", async () => {
     const res = await app.inject({ method: "POST", url: "/api/refresh" });
@@ -273,5 +313,31 @@ describe("CORS", () => {
 describe("unknown routes", () => {
   it("404s rather than falling through to anything", async () => {
     expect((await get("/api/nope")).statusCode).toBe(404);
+  });
+});
+
+describe("tenantIdFromAccessToken", () => {
+  it("reads the tid claim, and nothing from a malformed token", async () => {
+    const { tenantIdFromAccessToken } = await import("./tenantData.js");
+    const body = Buffer.from(JSON.stringify({ tid: "72f988bf-86f1-41af-91ab-2d7cd011db47" })).toString("base64url");
+    expect(tenantIdFromAccessToken(`h.${body}.s`)).toBe("72f988bf-86f1-41af-91ab-2d7cd011db47");
+    expect(tenantIdFromAccessToken("not-a-jwt")).toBeUndefined();
+    expect(tenantIdFromAccessToken("h.!!!.s")).toBeUndefined();
+  });
+});
+
+describe("GET /api/group-endpoints", () => {
+  it("answers the sample tenant with `unavailable`, since it has no devices to count", async () => {
+    const res = await get("/api/group-endpoints");
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ unavailable: expect.objectContaining({ reason: "demo" }) });
+  });
+});
+
+describe("GET /api/policy-reach", () => {
+  it("answers the sample tenant with `unavailable`, since it has no devices", async () => {
+    const res = await get("/api/policy-reach?platform=windows");
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ unavailable: expect.objectContaining({ reason: "demo" }) });
   });
 });

@@ -13,14 +13,18 @@ describe("demo tenant", () => {
     const sim = computeSimulation(data, { selectedGroupIds: ["grp-corp-win"], platform: "windows" });
     // OIB AV Configuration ("High") vs the CORP Cloud Protection Tuning override
     // ("Zero tolerance blocking level") on the same real Defender setting.
-    expect(sim.conflicts.some((c) => c.settingId === "defender.cloudblocklevel")).toBe(true);
+    expect(sim.conflicts.some((c) => c.settingId === "device_vendor_msft_policy_config_defender_cloudblocklevel")).toBe(
+      true
+    );
   });
 
   it("produces an overlap for a corporate Windows device", () => {
     const sim = computeSimulation(data, { selectedGroupIds: ["grp-corp-win"], platform: "windows" });
     // Real-time monitoring is set the same ("Allowed") in both the OIB baseline
     // and the CORP override -> a redundant overlap, not a conflict.
-    expect(sim.overlaps.some((o) => o.settingId === "defender.allowrealtimemonitoring")).toBe(true);
+    expect(
+      sim.overlaps.some((o) => o.settingId === "device_vendor_msft_policy_config_defender_allowrealtimemonitoring")
+    ).toBe(true);
   });
 
   it("applies an exclude-wins carve-out (Pilot ring out of Production)", () => {
@@ -102,8 +106,10 @@ describe("demo tenant", () => {
     const areaOf = (settingId: string) => sim.settings.find((x) => x.settingId === settingId)?.cspArea;
 
     // Thirteen versioned Edge namespaces exist in the wild; two here, and both
-    // must be one area named for the product, not for the vendor.
-    const edge = sim.settings.filter((x) => x.settingId.includes("microsoft_edge"));
+    // must be one area named for the product, not for the vendor. Only the
+    // settings carrying a CSP path have a derived area; the OIB ones are keyed
+    // by their real ids too, but their areas are written down.
+    const edge = sim.settings.filter((x) => x.settingId.includes("microsoft_edge") && x.cspPath);
     expect(edge.length).toBe(2);
     expect(new Set(edge.map((x) => x.cspArea))).toEqual(new Set(["Microsoft Edge"]));
 

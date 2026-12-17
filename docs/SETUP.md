@@ -146,18 +146,19 @@ on behalf of the organisation; everyone else just needs the client ID.
 
    | Permission | Needed for |
    |---|---|
-   | `DeviceManagementConfiguration.Read.All` | Configuration profiles, Compliance, Settings Catalog, Administrative Templates, Assignment Filters, and evaluating filters for **Start from a real device** |
-   | `Group.Read.All` | Resolving group names and reading dynamic membership rules |
+   | `DeviceManagementConfiguration.Read.All` | Configuration profiles, Compliance, Settings Catalog, Administrative Templates, Assignment Filters, evaluating filters for **Start from a real device**, and the **Landing check**'s setting and compliance status |
+   | `Group.Read.All` | Resolving group names and reading dynamic membership rules, and the Assignment Manifest's **Managed devices**, **Managed users** and **Stale** counts per group |
    | `DeviceManagementServiceConfig.Read.All` | Windows Autopilot deployment profiles |
-   | `DeviceManagementScripts.Read.All` | Platform Scripts (Windows PowerShell + macOS shell) |
-   | `DeviceManagementApps.Read.All` | The Apps view: the Required, Available and Uninstall apps an endpoint gets |
-   | `Device.Read.All` | **Start from a real device**: finding a device by name and reading the groups it is in |
+   | `DeviceManagementScripts.Read.All` | Platform Scripts (Windows PowerShell + macOS shell), and the **Landing check**'s script run status |
+   | `DeviceManagementApps.Read.All` | The Apps view: the Required, Available and Uninstall apps an endpoint gets, and the **Landing check**'s app install status |
+   | `Device.Read.All` | **Start from a real device**: finding a device by name and reading the groups it is in, and the Assignment Manifest's tenant totals (All Devices, and each group's share) |
 
    Add all six. The first four are named in the sign-in request; the last two are not, so a
    registration set up before they existed keeps signing in. Granting them here is enough — the
    token Entra issues carries every Graph permission the registration has been consented to. If the
    apps permission is missing, the Apps tab is marked **Needs setup** and names it; if the device
-   permission is missing, the device search says so.
+   permission is missing, the device search says so, and the Manifest counts every group but leaves
+   out All Devices and the shares. Nothing in Preflight needs any permission beyond these six.
 
 3. Click **Grant admin consent** — all of them require it even as delegated permissions.
 4. **No client secret.** Don't create one; a public client cannot keep it, and this build has
@@ -222,12 +223,12 @@ So if you are *only* an Intune Administrator, you'll need a Global Administrator
 
    | Permission | Needed for | Required? |
    |---|---|---|
-   | `DeviceManagementConfiguration.Read.All` | Configuration profiles, Compliance, Settings Catalog, Administrative Templates, Assignment Filters, and evaluating filters for **Start from a real device** | **Required** |
-   | `Group.Read.All` | Resolving group names and reading dynamic membership rules | **Required** |
+   | `DeviceManagementConfiguration.Read.All` | Configuration profiles, Compliance, Settings Catalog, Administrative Templates, Assignment Filters, evaluating filters for **Start from a real device**, and the **Landing check**'s setting and compliance status | **Required** |
+   | `Group.Read.All` | Resolving group names and reading dynamic membership rules, and the Assignment Manifest's **Managed devices**, **Managed users** and **Stale** counts per group | **Required** |
    | `DeviceManagementServiceConfig.Read.All` | Windows Autopilot deployment profiles | Optional — skipped gracefully if omitted |
-   | `DeviceManagementScripts.Read.All` | Platform Scripts (Windows PowerShell + macOS shell) | Optional — skipped gracefully if omitted |
-   | `DeviceManagementApps.Read.All` | The Apps view: the Required, Available and Uninstall apps an endpoint gets | **Required** for the Apps view — without it the Apps tab asks for it; the baseline still loads |
-   | `Device.Read.All` | **Start from a real device**: finding a device by name and reading the groups it is in | Optional — without it the device search names the permission; nothing else is affected |
+   | `DeviceManagementScripts.Read.All` | Platform Scripts (Windows PowerShell + macOS shell), and the **Landing check**'s script run status | Optional — skipped gracefully if omitted |
+   | `DeviceManagementApps.Read.All` | The Apps view: the Required, Available and Uninstall apps an endpoint gets, and the **Landing check**'s app install status | **Required** for the Apps view — without it the Apps tab asks for it; the baseline still loads |
+   | `Device.Read.All` | **Start from a real device**: finding a device by name and reading the groups it is in, and the Assignment Manifest's tenant totals (All Devices, and each group's share) | Optional — without it the device search names the permission, and the Manifest counts every group but leaves out All Devices and the shares; nothing else is affected |
 
 4. Click **Grant admin consent** for your tenant (needs one of the roles noted above).
 5. Under **Certificates & secrets → New client secret**, create a secret and copy its value immediately (it's only shown once).
@@ -342,12 +343,17 @@ The server authenticates to Microsoft Graph using the app registration (client-c
 | `GET /api/devices?search=<name>` | Active, Intune-managed Entra devices whose name starts with `search` (at least two characters, up to 15 results); `hidden` counts the name matches left out as unmanaged, disabled or not signed in for 90 days. Needs `Device.Read.All` |
 | `GET /api/devices/<id>/membership` | One device's OS, Autopilot facts, enrollment profile name, every group it is in (nesting included) and, under `filters`, which device Assignment Filters for its platform Intune says it matches (`filtersUnchecked` says why when they could not be evaluated). Needs `Device.Read.All` |
 | `GET /api/filters` | Intune Assignment Filters available in the tenant |
+| `GET /api/group-endpoints` | Managed endpoints per assigned group: device and user members (directly or through nesting), Intune-licensed users, and active (signed in within 30 days) and stale Intune-managed devices, read under `Group.Read.All`; plus the tenant's totals when `Device.Read.All` is granted (without it, `tenantUnavailable` says why and every group is still counted). Counts only. A refused group read comes back as `unavailable`; the sample tenant answers `unavailable` too |
+| `GET /api/policy-reach?platform=` | The Manifest's Policies view: each assigned policy for the platform with the distinct active and stale managed devices its include groups reach, less its exclude groups. Reads device ids on first call and caches them until a refresh. `unavailable` as above |
+| `GET /api/landing` | The Landing check: settings, compliance policies, apps and platform scripts Intune reports failing, ranked by the share of targeted devices failing, with Intune's own counts and (for apps and scripts) error codes. `readAt` says when Intune's reports were read; `profiles`, `compliance`, `apps` and `scripts` each carry `unavailable` with the reason when Graph refused them. The sample tenant answers with made-up counts and `sample: true` |
 | `GET /api/unassigned?platform=windows` | Policies with no assignment (the Policy Waitlist) |
+| `GET /api/policies` | Every policy, normalised to its settings. The OIB comparison reads it in the browser, which fetches the OIB release itself |
 | `GET /api/simulate?groups=id1,id2&platform=windows&deviceFilterIds=id1,id2&unassigned=id3` | Simulated endpoint baseline |
 | `GET /api/simulate/export?…&format=json\|csv\|xlsx` | Download the simulated baseline. The workbook carries the endpoint's apps and their finding definitions as extra sheets |
 | `GET /api/simulate/export?…&format=apps-xlsx\|apps-csv` | Download the endpoint's apps on their own: a workbook with a finding-definitions sheet, or a CSV (`404` when no app data was read) |
 | `GET /api/reports/assignments?platform=windows` | Assignment Manifest data |
 | `GET /api/reports/assignments/export?platform=windows&format=csv\|xlsx` | Download the manifest as CSV or as an Excel workbook |
+| `GET /api/snapshot` | The loaded tenant data as the engine reads it, with the mode and the tenant ID, for Snapshots. Read from the same cache as `/api/simulate`; no Graph call |
 | `POST /api/mode` | Switch between `demo` and `connected` |
 | `POST /api/refresh` | Clear the cache, re-fetch from Graph, and report any load warnings and the new `loadedAt` |
 

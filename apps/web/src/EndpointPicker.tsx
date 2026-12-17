@@ -129,6 +129,9 @@ export function EndpointPicker({
   loading?: boolean;
 }) {
   const [search, setSearch] = useState("");
+  // Shut to start with, like the waitlist below it: the row names the selected
+  // groups, so nothing that is on is hidden by closing it.
+  const [groupsOpen, setGroupsOpen] = useState(false);
   /**
    * Per-group overrides for whether the membership rule is visible, keyed by
    * group id. Only groups the admin has actually clicked appear here: everything
@@ -200,8 +203,11 @@ export function EndpointPicker({
   }, [filteredGroups, selectedGroupIds, trimmedGroupTag, autopilotOn, verdicts]);
 
   // Dynamic groups this endpoint may be in that nothing here can settle.
-  const mayInclude = sortedGroups.filter(
-    (g) => !selectedGroupIds.includes(g.id) && verdicts.get(g.id) === "unknown"
+  // Counted over every group for this OS, not just the ones the search leaves:
+  // the note shows with the dropdown shut, where a leftover search is invisible.
+  const mayInclude = groups.filter(
+    (g) =>
+      (g.platforms ?? []).includes(platform) && !selectedGroupIds.includes(g.id) && verdicts.get(g.id) === "unknown"
   ).length;
 
   const platformFilters = useMemo(() => filters.filter((f) => f.platform === platform), [filters, platform]);
@@ -210,6 +216,14 @@ export function EndpointPicker({
   const autopilotDisabled = platform !== "windows";
 
   const nameById = useMemo(() => new Map(groups.map((g) => [g.id, g.displayName])), [groups]);
+  const selectedGroupNames = selectedGroupIds.map((id) => nameById.get(id) ?? id).join(", ");
+  // The "of" in the dropdown's count: the groups listed for this OS, plus any
+  // selected group that is not (a hand-off can carry one), so it never reads "3 of 2".
+  const platformGroupCount = useMemo(() => {
+    const ids = new Set(groups.filter((g) => (g.platforms ?? []).includes(platform)).map((g) => g.id));
+    for (const id of selectedGroupIds) ids.add(id);
+    return ids.size;
+  }, [groups, platform, selectedGroupIds]);
 
   // For a group selected because of nesting: the selected groups inside it
   // that put it there, named in its pill.
@@ -227,7 +241,7 @@ export function EndpointPicker({
   }, [groups, selectedGroupIds, nestedAutoIds, nameById]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-3 py-3">
+    <div className={`flex min-h-0 flex-col px-3 pt-3 ${groupsOpen ? "flex-1" : "shrink-0"}`}>
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         {/* Col 1: Platform + Autopilot */}
         <div className="flex w-full shrink-0 flex-col gap-2.5">
@@ -297,308 +311,348 @@ export function EndpointPicker({
           <DeviceFilterSelect filters={platformFilters} selectedIds={deviceFilterIds} onToggle={onToggleDeviceFilter} />
         </div>
 
-        {/* Col 2: Entra security groups -- the primary, most-used control, so it gets the width */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
-          <div
-            className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500"
+        {/* Col 2: Entra security groups, as a dropdown the way the Policy
+            Waitlist is one: a row that names what is selected and counts it,
+            opening onto search and the list. Shut, the row still names every
+            selected group -- a group that is on changes every answer on the
+            page, so it has to stay legible with its list closed. Open, the list
+            takes the height the sidebar has left, because it is still the
+            control people work in most. */}
+        <div
+          className={`-mx-3 flex min-w-0 flex-col border-t border-ink-700 ${groupsOpen ? "min-h-0 flex-1" : "shrink-0"}`}
+        >
+          <button
+            type="button"
+            onClick={() => setGroupsOpen((o) => !o)}
+            aria-expanded={groupsOpen}
             title="All Devices and All Users always apply, and dynamic group rules are checked for implied memberships. Entra security groups this device/user belongs to. Expand “membership rule” on a dynamic group to read the rule that decides whether a device lands in it; rules we could not fully evaluate open on their own. If a selected group's rule logically implies membership in another dynamic group (e.g. a narrower OrderID prefix), that group is added automatically and shown in amber in the diagram. Entering a Group Tag above auto-selects groups scoped to it."
+            className="flex w-full shrink-0 items-center gap-2 px-3 py-2.5 text-left hover:bg-ink-800/50"
           >
-            <span>
-              Entra security groups
-              {selectedGroupIds.length > 0 && (
-                <span className="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-300">
-                  {selectedGroupIds.length} selected
-                </span>
-              )}
+            <span
+              className={`shrink-0 text-[10px] text-slate-600 transition-transform ${groupsOpen ? "rotate-90" : ""}`}
+            >
+              ▶
             </span>
-            <span className="font-normal normal-case tracking-normal text-slate-600">
-              All Devices &amp; All Users always apply
-            </span>
-          </div>
-          {platform === "windows" && profileWarnings.length > 0 && <ProfileWarnings warnings={profileWarnings} />}
-          {verifiedDevice ? (
-            <div className="text-[10px] leading-snug text-emerald-300/80">
-              Checked against {verifiedDevice.name}: ✓ marks the groups it is in.
-            </div>
-          ) : (
-            mayInclude > 0 && (
-              <div
-                className="text-[10px] leading-snug text-amber-300/80"
-                title="These dynamic groups' rules depend on properties this simulation does not model, such as the enrollment profile name or the device model. Expand a rule to check it, or start from a real device to use its actual memberships."
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-semibold text-sky-300">Entra security groups</span>
+              <span
+                className={`block text-[10px] text-slate-500 ${groupsOpen ? "truncate" : "break-words leading-snug"}`}
               >
-                {mayInclude} dynamic group{mayInclude === 1 ? "" : "s"} may include this device. Check the rule, or
-                start from a real device.
+                {selectedGroupIds.length > 0 ? selectedGroupNames : "All Devices & All Users always apply"}
+              </span>
+            </span>
+            <span
+              className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] tabular-nums ${
+                selectedGroupIds.length > 0 ? "bg-sky-500/25 text-sky-200" : "bg-sky-500/15 text-sky-300"
+              }`}
+            >
+              {selectedGroupIds.length > 0
+                ? `${selectedGroupIds.length} of ${platformGroupCount}`
+                : loading
+                  ? "…"
+                  : platformGroupCount}
+            </span>
+          </button>
+          <div
+            className={`flex min-w-0 flex-col gap-1 px-3 ${groupsOpen ? "min-h-0 flex-1 pb-3" : "pb-2 empty:hidden"}`}
+          >
+            {platform === "windows" && profileWarnings.length > 0 && <ProfileWarnings warnings={profileWarnings} />}
+            {verifiedDevice ? (
+              <div className="text-[10px] leading-snug text-emerald-300/80">
+                Checked against {verifiedDevice.name}: ✓ marks the groups it is in.
               </div>
-            )
-          )}
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search groups…"
-            className="mb-1 w-full rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
-          />
-          {/* Takes the height the sidebar has left. A floor, so that on a
-              short window the list is still a list and not a two-row slot. */}
-          <div className="min-h-[9rem] flex-1 overflow-y-auto rounded-md border border-ink-700">
-            {sortedGroups.map((g) => {
-              const tm = trimmedGroupTag
-                ? classifyGroupTagMatch(g.membershipRule, trimmedGroupTag)
-                : ({ state: "none", fullyEvaluated: true } as const);
-              const isMatch = tm.state === "match";
-              const isConditional = tm.state === "conditional";
-              const tagScope = groupTagScope(g.membershipRule);
-              const isAutopilotJoined = isAutopilotJoinedRule(g.membershipRule);
-              // A group that keys on Autopilot ([ZTDId]) but ANDs it with a device
-              // condition we can't evaluate -- surface it for opt-in (not auto-select)
-              // when simulating an Autopilot device, the way Group Tag "+ conditions" is.
-              const isAutopilotConditional =
-                autopilotOn && classifyAutopilotMatch(g.membershipRule).state === "conditional";
-              const tagActive = isMatch || isConditional;
-              // The amber "can't tell" pills describe the Group Tag or Autopilot
-              // clause on its own. When the whole rule is settled anyway -- the
-              // other condition is one the judge models, such as a Windows OS --
-              // saying membership is unknown would be false.
-              const verdict = verdicts.get(g.id);
-              const settled = verdict === "member" || verdict === "not-member";
-              const highlight = tagActive || isAutopilotConditional;
-              // Show the rule when we couldn't fully decide it (Group Tag conditional,
-              // a tag match that also hinges on other properties, or an Autopilot
-              // "+ conditions" group whose extra condition we can't check).
-              const stale = g.staleProfileNames ?? [];
-              const showRule =
-                (!settled && (isConditional || (isMatch && !tm.fullyEvaluated) || isAutopilotConditional)) ||
-                stale.length > 0;
-              const via = nestedVia.get(g.id);
-              const selected = selectedGroupIds.includes(g.id);
-              const unmodelled = unmodelledRuleProperties(g.membershipRule);
-              // The tag and Autopilot pills already speak for these rows.
-              const otherPillShown = tagActive || isAutopilotConditional || (isAutopilotJoined && isAutopilotDevice);
-              const parentNames = (g.parentGroupIds ?? []).map((id) => nameById.get(id) ?? id);
-              // Every dynamic group's rule is worth being able to read, not just the
-              // ones we could not decide: the rule is what determines whether a real
-              // device lands in the group at all, and an admin judging an assignment
-              // needs it whether or not a Group Tag happens to be typed in. The
-              // undecidable ones still open themselves, because there the rule is a
-              // warning rather than a detail.
-              const canShowRule = Boolean(g.membershipRule);
-              const ruleOpen = ruleOverrides[g.id] ?? showRule;
-              const title = isGroupTagRule(g.membershipRule)
-                ? `Autopilot Group Tag group — rule: ${g.membershipRule}`
-                : isAutopilotJoined
-                  ? `Default Autopilot-joined group — rule: ${g.membershipRule}`
-                  : g.isDynamic
-                    ? `Dynamic — rule: ${g.membershipRule ?? "unknown"}`
-                    : undefined;
-              // When "Autopilot device" is on, the base Autopilot-joined group is
-              // governed by that checkbox -- lock it so it can't be unselected here.
-              const locked = isAutopilotJoined && isAutopilotDevice;
-              return (
-                <label
-                  key={g.id}
-                  className={`flex items-start gap-2 border-b border-l-2 border-ink-800 px-2 py-3 text-xs last:border-b-0 transition-colors lg:py-1.5 ${
-                    highlight ? "border-l-amber-400/60 bg-amber-500/[0.06]" : "border-l-transparent"
-                  } ${locked ? "cursor-default" : "cursor-pointer"} hover:bg-ink-800`}
-                  title={
-                    locked
-                      ? `Locked on by the “Autopilot device” checkbox — uncheck it to change. Rule: ${g.membershipRule}`
-                      : title
-                  }
+            ) : (
+              mayInclude > 0 && (
+                <div
+                  className="text-[10px] leading-snug text-amber-300/80"
+                  title="These dynamic groups' rules depend on properties this simulation does not model, such as the enrollment profile name or the device model. Expand a rule to check it, or start from a real device to use its actual memberships."
                 >
-                  <input
-                    type="checkbox"
-                    checked={selectedGroupIds.includes(g.id)}
-                    disabled={locked}
-                    onChange={() => onToggleGroup(g.id)}
-                    className="mt-0.5 shrink-0 accent-sky-400 disabled:opacity-70"
-                  />
-                  <div className="min-w-0 flex-1">
-                    {/* Wraps: at sidebar width a long name and two pills do not
+                  {mayInclude} dynamic group{mayInclude === 1 ? "" : "s"} may include this device. Check the rule, or
+                  start from a real device.
+                </div>
+              )
+            )}
+            {groupsOpen && (
+              <>
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search groups…"
+                  className="mb-1 w-full rounded-md border border-ink-700 bg-ink-800 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
+                />
+                {/* Takes the height the sidebar has left. A floor, so that on a
+              short window the list is still a list and not a two-row slot. */}
+                <div className="min-h-[9rem] flex-1 overflow-y-auto rounded-md border border-ink-700">
+                  {sortedGroups.map((g) => {
+                    const tm = trimmedGroupTag
+                      ? classifyGroupTagMatch(g.membershipRule, trimmedGroupTag)
+                      : ({ state: "none", fullyEvaluated: true } as const);
+                    const isMatch = tm.state === "match";
+                    const isConditional = tm.state === "conditional";
+                    const tagScope = groupTagScope(g.membershipRule);
+                    const isAutopilotJoined = isAutopilotJoinedRule(g.membershipRule);
+                    // A group that keys on Autopilot ([ZTDId]) but ANDs it with a device
+                    // condition we can't evaluate -- surface it for opt-in (not auto-select)
+                    // when simulating an Autopilot device, the way Group Tag "+ conditions" is.
+                    const isAutopilotConditional =
+                      autopilotOn && classifyAutopilotMatch(g.membershipRule).state === "conditional";
+                    const tagActive = isMatch || isConditional;
+                    // The amber "can't tell" pills describe the Group Tag or Autopilot
+                    // clause on its own. When the whole rule is settled anyway -- the
+                    // other condition is one the judge models, such as a Windows OS --
+                    // saying membership is unknown would be false.
+                    const verdict = verdicts.get(g.id);
+                    const settled = verdict === "member" || verdict === "not-member";
+                    const highlight = tagActive || isAutopilotConditional;
+                    // Show the rule when we couldn't fully decide it (Group Tag conditional,
+                    // a tag match that also hinges on other properties, or an Autopilot
+                    // "+ conditions" group whose extra condition we can't check).
+                    const stale = g.staleProfileNames ?? [];
+                    const showRule =
+                      (!settled && (isConditional || (isMatch && !tm.fullyEvaluated) || isAutopilotConditional)) ||
+                      stale.length > 0;
+                    const via = nestedVia.get(g.id);
+                    const selected = selectedGroupIds.includes(g.id);
+                    const unmodelled = unmodelledRuleProperties(g.membershipRule);
+                    // The tag and Autopilot pills already speak for these rows.
+                    const otherPillShown =
+                      tagActive || isAutopilotConditional || (isAutopilotJoined && isAutopilotDevice);
+                    const parentNames = (g.parentGroupIds ?? []).map((id) => nameById.get(id) ?? id);
+                    // Every dynamic group's rule is worth being able to read, not just the
+                    // ones we could not decide: the rule is what determines whether a real
+                    // device lands in the group at all, and an admin judging an assignment
+                    // needs it whether or not a Group Tag happens to be typed in. The
+                    // undecidable ones still open themselves, because there the rule is a
+                    // warning rather than a detail.
+                    const canShowRule = Boolean(g.membershipRule);
+                    const ruleOpen = ruleOverrides[g.id] ?? showRule;
+                    const title = isGroupTagRule(g.membershipRule)
+                      ? `Autopilot Group Tag group — rule: ${g.membershipRule}`
+                      : isAutopilotJoined
+                        ? `Default Autopilot-joined group — rule: ${g.membershipRule}`
+                        : g.isDynamic
+                          ? `Dynamic — rule: ${g.membershipRule ?? "unknown"}`
+                          : undefined;
+                    // When "Autopilot device" is on, the base Autopilot-joined group is
+                    // governed by that checkbox -- lock it so it can't be unselected here.
+                    const locked = isAutopilotJoined && isAutopilotDevice;
+                    return (
+                      <label
+                        key={g.id}
+                        className={`flex items-start gap-2 border-b border-l-2 border-ink-800 px-2 py-3 text-xs last:border-b-0 transition-colors lg:py-1.5 ${
+                          highlight ? "border-l-amber-400/60 bg-amber-500/[0.06]" : "border-l-transparent"
+                        } ${locked ? "cursor-default" : "cursor-pointer"} hover:bg-ink-800`}
+                        title={
+                          locked
+                            ? `Locked on by the “Autopilot device” checkbox — uncheck it to change. Rule: ${g.membershipRule}`
+                            : title
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedGroupIds.includes(g.id)}
+                          disabled={locked}
+                          onChange={() => onToggleGroup(g.id)}
+                          className="mt-0.5 shrink-0 accent-sky-400 disabled:opacity-70"
+                        />
+                        <div className="min-w-0 flex-1">
+                          {/* Wraps: at sidebar width a long name and two pills do not
                         fit on one line, and the name is the part to read. */}
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                      <span className="min-w-[8rem] flex-1 break-words leading-snug text-slate-200">
-                        {g.displayName}
-                        <PortalLink url={g.portalUrl} name={g.displayName} className="ml-1 align-[-3px]" />
-                      </span>
-                      {/* Tag scope pill — subsumes the "group tag" label: amber when the
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                            <span className="min-w-[8rem] flex-1 break-words leading-snug text-slate-200">
+                              {g.displayName}
+                              <PortalLink url={g.portalUrl} name={g.displayName} className="ml-1 align-[-3px]" />
+                            </span>
+                            {/* Tag scope pill — subsumes the "group tag" label: amber when the
                           entered tag matches, muted otherwise; always exposes the [OrderID] scope. */}
-                      {tagScope && (
-                        <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none ring-1 ring-inset ${
-                            tagActive
-                              ? "animate-fade-in bg-amber-500/20 text-amber-200 ring-amber-400/30"
-                              : "text-slate-500 ring-ink-700"
-                          }`}
-                          title={tagActive ? `Group Tag match — scope ${tagScope}` : `Group Tag scope ${tagScope}`}
-                        >
-                          <svg
-                            viewBox="0 0 24 24"
-                            width="9"
-                            height="9"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2.4"
-                            className="shrink-0"
-                          >
-                            <path d="M20.6 13.4 12 22l-8-8V4h10l6.6 6.6a2 2 0 0 1 0 2.8Z" strokeLinejoin="round" />
-                            <circle cx="7.5" cy="7.5" r="1.3" fill="currentColor" stroke="none" />
-                          </svg>
-                          {tagScope}
-                        </span>
-                      )}
-                      {isMatch && !tm.fullyEvaluated && !settled && (
-                        <span
-                          className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
-                          title={`The Group Tag matches, but this rule also depends on ${unmodelledRuleProperties(g.membershipRule).join(", ") || "properties a Group Tag can't decide"}, so whether this device is in the group is not known. It is not selected automatically: read the rule and tick it if it applies, or start from a real device.`}
-                        >
-                          + conditions
-                        </span>
-                      )}
-                      {isConditional && !settled && (
-                        <span
-                          className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
-                          title="The Group Tag is referenced in this rule, but full membership can't be confirmed from the tag alone — review the rule and select manually if it applies."
-                        >
-                          conditional
-                        </span>
-                      )}
-                      {isAutopilotJoined && isAutopilotDevice && (
-                        <span
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300 ring-1 ring-inset ring-amber-400/20"
-                          title="Auto-included by the Autopilot device checkbox."
-                        >
-                          🔒 autopilot
-                        </span>
-                      )}
-                      {isAutopilotConditional && !settled && (
-                        <span
-                          className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
-                          title="An Autopilot ([ZTDId]) group whose rule also depends on a device condition that can't be evaluated here (e.g. excluding Cloud PCs). Review the rule and include it if it applies to this device."
-                        >
-                          autopilot · + conditions
-                        </span>
-                      )}
-                      {verifiedDevice && deviceGroupIds.has(g.id) && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-emerald-300 ring-1 ring-inset ring-emerald-400/30"
-                          title={`${verifiedDevice.name} is in this group, according to Entra when it was loaded.`}
-                        >
-                          ✓ in device
-                        </span>
-                      )}
-                      {!otherPillShown && !selected && verdict === "member" && (
-                        <span
-                          className="animate-fade-in inline-flex shrink-0 items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-200 ring-1 ring-inset ring-amber-400/30"
-                          title="By its rule, a device set up like this one is in this group, whatever the parts of the rule this simulation cannot check turn out to be. Tick it to include it."
-                        >
-                          rule matches
-                        </span>
-                      )}
-                      {!otherPillShown && !selected && verdict === "unknown" && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full border border-dashed border-amber-400/40 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/80"
-                          title={
-                            unmodelled.length > 0
-                              ? `Whether this device is in the group depends on ${unmodelled.join(", ")}, which this simulation does not model. Read the rule to decide, or start from a real device to see its actual groups.`
-                              : "This rule's form is not evaluated here, so whether this device is in the group is not known. Read the rule to decide, or start from a real device to see its actual groups."
-                          }
-                        >
-                          may include
-                        </span>
-                      )}
-                      {selected && verdict === "not-member" && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full bg-rose-500/10 px-1.5 py-0.5 text-[9px] font-medium leading-none text-rose-300 ring-1 ring-inset ring-rose-400/30"
-                          title="By its rule, a device set up like this one is not in this group — for example, it requires a Group Tag or Autopilot registration this endpoint does not have. It stays selected because you ticked it."
-                        >
-                          rule says no
-                        </span>
-                      )}
-                      {via && (
-                        <span
-                          className="animate-fade-in inline-flex shrink-0 items-center rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-sky-300 ring-1 ring-inset ring-sky-400/30"
-                          title={`Selected because ${via.join(", ")} ${via.length === 1 ? "is a member" : "are members"} of this group, so the device is too. Untick it to see the device without it.`}
-                        >
-                          nested · via {via.length === 1 ? via[0] : `${via.length} groups`}
-                        </span>
-                      )}
-                      {parentNames.length > 0 && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
-                          title={`A member of ${parentNames.join(", ")}. Selecting this group selects ${parentNames.length === 1 ? "it" : "them"} too.`}
-                        >
-                          in {parentNames.length} group{parentNames.length === 1 ? "" : "s"}
-                        </span>
-                      )}
-                      {g.nestedOnly && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
-                          title="Nothing is assigned to this group directly. It is listed because it sits inside a group that is, which makes it a way a device reaches that group's policies and apps."
-                        >
-                          nested only
-                        </span>
-                      )}
-                      {stale.length > 0 && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-rose-300 ring-1 ring-inset ring-rose-400/30"
-                          title={staleProfileTitle(stale)}
-                        >
-                          {stale.some((s) => s.closest) ? "profile name: spaces differ" : "profile name not found"}
-                        </span>
-                      )}
-                      {g.isDynamic && (
-                        <span
-                          className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
-                          title="Dynamic membership group"
-                        >
-                          dynamic
-                        </span>
-                      )}
-                      {/* `type="button"` and stopping the click matter: this sits
+                            {tagScope && (
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none ring-1 ring-inset ${
+                                  tagActive
+                                    ? "animate-fade-in bg-amber-500/20 text-amber-200 ring-amber-400/30"
+                                    : "text-slate-500 ring-ink-700"
+                                }`}
+                                title={
+                                  tagActive ? `Group Tag match — scope ${tagScope}` : `Group Tag scope ${tagScope}`
+                                }
+                              >
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  width="9"
+                                  height="9"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2.4"
+                                  className="shrink-0"
+                                >
+                                  <path
+                                    d="M20.6 13.4 12 22l-8-8V4h10l6.6 6.6a2 2 0 0 1 0 2.8Z"
+                                    strokeLinejoin="round"
+                                  />
+                                  <circle cx="7.5" cy="7.5" r="1.3" fill="currentColor" stroke="none" />
+                                </svg>
+                                {tagScope}
+                              </span>
+                            )}
+                            {isMatch && !tm.fullyEvaluated && !settled && (
+                              <span
+                                className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
+                                title={`The Group Tag matches, but this rule also depends on ${unmodelledRuleProperties(g.membershipRule).join(", ") || "properties a Group Tag can't decide"}, so whether this device is in the group is not known. It is not selected automatically: read the rule and tick it if it applies, or start from a real device.`}
+                              >
+                                + conditions
+                              </span>
+                            )}
+                            {isConditional && !settled && (
+                              <span
+                                className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
+                                title="The Group Tag is referenced in this rule, but full membership can't be confirmed from the tag alone — review the rule and select manually if it applies."
+                              >
+                                conditional
+                              </span>
+                            )}
+                            {isAutopilotJoined && isAutopilotDevice && (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300 ring-1 ring-inset ring-amber-400/20"
+                                title="Auto-included by the Autopilot device checkbox."
+                              >
+                                🔒 autopilot
+                              </span>
+                            )}
+                            {isAutopilotConditional && !settled && (
+                              <span
+                                className="animate-fade-in inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/90 ring-1 ring-inset ring-amber-400/40"
+                                title="An Autopilot ([ZTDId]) group whose rule also depends on a device condition that can't be evaluated here (e.g. excluding Cloud PCs). Review the rule and include it if it applies to this device."
+                              >
+                                autopilot · + conditions
+                              </span>
+                            )}
+                            {verifiedDevice && deviceGroupIds.has(g.id) && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-emerald-300 ring-1 ring-inset ring-emerald-400/30"
+                                title={`${verifiedDevice.name} is in this group, according to Entra when it was loaded.`}
+                              >
+                                ✓ in device
+                              </span>
+                            )}
+                            {!otherPillShown && !selected && verdict === "member" && (
+                              <span
+                                className="animate-fade-in inline-flex shrink-0 items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-200 ring-1 ring-inset ring-amber-400/30"
+                                title="By its rule, a device set up like this one is in this group, whatever the parts of the rule this simulation cannot check turn out to be. Tick it to include it."
+                              >
+                                rule matches
+                              </span>
+                            )}
+                            {!otherPillShown && !selected && verdict === "unknown" && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full border border-dashed border-amber-400/40 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-300/80"
+                                title={
+                                  unmodelled.length > 0
+                                    ? `Whether this device is in the group depends on ${unmodelled.join(", ")}, which this simulation does not model. Read the rule to decide, or start from a real device to see its actual groups.`
+                                    : "This rule's form is not evaluated here, so whether this device is in the group is not known. Read the rule to decide, or start from a real device to see its actual groups."
+                                }
+                              >
+                                may include
+                              </span>
+                            )}
+                            {selected && verdict === "not-member" && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full bg-rose-500/10 px-1.5 py-0.5 text-[9px] font-medium leading-none text-rose-300 ring-1 ring-inset ring-rose-400/30"
+                                title="By its rule, a device set up like this one is not in this group — for example, it requires a Group Tag or Autopilot registration this endpoint does not have. It stays selected because you ticked it."
+                              >
+                                rule says no
+                              </span>
+                            )}
+                            {via && (
+                              <span
+                                className="animate-fade-in inline-flex shrink-0 items-center rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-sky-300 ring-1 ring-inset ring-sky-400/30"
+                                title={`Selected because ${via.join(", ")} ${via.length === 1 ? "is a member" : "are members"} of this group, so the device is too. Untick it to see the device without it.`}
+                              >
+                                nested · via {via.length === 1 ? via[0] : `${via.length} groups`}
+                              </span>
+                            )}
+                            {parentNames.length > 0 && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
+                                title={`A member of ${parentNames.join(", ")}. Selecting this group selects ${parentNames.length === 1 ? "it" : "them"} too.`}
+                              >
+                                in {parentNames.length} group{parentNames.length === 1 ? "" : "s"}
+                              </span>
+                            )}
+                            {g.nestedOnly && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
+                                title="Nothing is assigned to this group directly. It is listed because it sits inside a group that is, which makes it a way a device reaches that group's policies and apps."
+                              >
+                                nested only
+                              </span>
+                            )}
+                            {stale.length > 0 && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-rose-300 ring-1 ring-inset ring-rose-400/30"
+                                title={staleProfileTitle(stale)}
+                              >
+                                {stale.some((s) => s.closest)
+                                  ? "profile name: spaces differ"
+                                  : "profile name not found"}
+                              </span>
+                            )}
+                            {g.isDynamic && (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[9px] font-medium leading-none text-slate-500 ring-1 ring-inset ring-ink-700"
+                                title="Dynamic membership group"
+                              >
+                                dynamic
+                              </span>
+                            )}
+                            {/* `type="button"` and stopping the click matter: this sits
                           inside the row's <label>, so without both, reading a rule
                           would also tick the group's checkbox. */}
-                      {canShowRule && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            toggleRule(g.id, ruleOpen);
-                          }}
-                          aria-expanded={ruleOpen}
-                          className="inline-flex items-center gap-1 rounded text-[10px] leading-none text-slate-500 transition-colors hover:text-slate-300"
-                          title={ruleOpen ? "Hide the membership rule" : "Show the membership rule"}
-                        >
-                          <svg
-                            width="9"
-                            height="9"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="3"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            className={`shrink-0 transition-transform ${ruleOpen ? "rotate-90" : ""}`}
-                            aria-hidden="true"
-                          >
-                            <path d="M9 18l6-6-6-6" />
-                          </svg>
-                          rule
-                        </button>
-                      )}
+                            {canShowRule && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  toggleRule(g.id, ruleOpen);
+                                }}
+                                aria-expanded={ruleOpen}
+                                className="inline-flex items-center gap-1 rounded text-[10px] leading-none text-slate-500 transition-colors hover:text-slate-300"
+                                title={ruleOpen ? "Hide the membership rule" : "Show the membership rule"}
+                              >
+                                <svg
+                                  width="9"
+                                  height="9"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="3"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                  className={`shrink-0 transition-transform ${ruleOpen ? "rotate-90" : ""}`}
+                                  aria-hidden="true"
+                                >
+                                  <path d="M9 18l6-6-6-6" />
+                                </svg>
+                                rule
+                              </button>
+                            )}
+                          </div>
+                          {canShowRule && ruleOpen && (
+                            <div className="mt-1 break-words border-l border-ink-700 pl-2 font-mono text-[10px] leading-relaxed text-slate-500">
+                              {g.membershipRule}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                  {sortedGroups.length === 0 && (
+                    <div className="px-3 py-2 text-center text-xs text-slate-500">
+                      {loading ? "Loading groups from Intune…" : "No groups found."}
                     </div>
-                    {canShowRule && ruleOpen && (
-                      <div className="mt-1 break-words border-l border-ink-700 pl-2 font-mono text-[10px] leading-relaxed text-slate-500">
-                        {g.membershipRule}
-                      </div>
-                    )}
-                  </div>
-                </label>
-              );
-            })}
-            {sortedGroups.length === 0 && (
-              <div className="px-3 py-2 text-center text-xs text-slate-500">
-                {loading ? "Loading groups from Intune…" : "No groups found."}
-              </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </div>

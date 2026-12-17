@@ -89,7 +89,19 @@ export type ResolutionRule =
    * and supersession rather than policy precedence. Reported, never adjudicated.
    * learn.microsoft.com/intune/device-updates/windows/configure-expedite-policy#identify-the-latest-applicable-update
    */
-  | "undocumented";
+  | "undocumented"
+  /**
+   * App Control for Business. Every profile deploys as its own App Control
+   * policy on the device (a base or a supplemental, each under its own policy
+   * ID), so two profiles never override each other: they stack, and a file has
+   * to pass every active base. Different XML uploads are different policies, to
+   * be reviewed one by one, not a disagreement. The exception is Built-in
+   * controls, which always loads under the same policy ID: two Built-in
+   * profiles that disagree ARE a conflict, and are reported as one (see
+   * mergeSettings).
+   * learn.microsoft.com/windows/security/application-security/application-control/app-control-for-business/design/deploy-multiple-appcontrol-policies
+   */
+  | "separate-policies";
 
 /** Short label for a resolution rule -- a badge, or a CSV cell. */
 export function resolutionRuleLabel(rule: ResolutionRule): string {
@@ -102,6 +114,8 @@ export function resolutionRuleLabel(rule: ResolutionRule): string {
       return "approved wins";
     case "undocumented":
       return "not documented";
+    case "separate-policies":
+      return "separate policies";
   }
 }
 
@@ -120,6 +134,8 @@ export function resolutionRuleDetail(rule: ResolutionRule): string {
       return "Several driver update policies cover this. An approved status always wins over any other status for the same update, so these don't resolve by one policy overriding another. Every value is listed — this tool doesn't pick.";
     case "undocumented":
       return "Several policies configure this, and Microsoft documents no resolution rule for this policy type. Treat every value as in play and verify on a device — this tool won't guess.";
+    case "separate-policies":
+      return "Each App Control for Business profile lands on the device as its own policy, a base or a supplemental, so these stack rather than override each other. Review every XML on its own. A file must pass every active base, and a supplemental only attaches to a base that allows supplementals: the Built-in controls base doesn't, so supplementals paired with it do nothing.";
   }
 }
 
@@ -159,6 +175,17 @@ export interface CspSetting {
    * so cross-model agreement can be judged against a Settings Catalog value.
    */
   cspNodeValue?: string;
+  /**
+   * The value as Graph stores it, when that differs from what `value` shows.
+   * For a Settings Catalog choice it is the option id
+   * ("device_vendor_msft_policy_config_defender_allowarchivescanning_1") where
+   * `value` is its label ("Allowed"); for a collection, the items as a JSON
+   * array, sorted. Absent when the value is shown as stored.
+   *
+   * The OIB comparison matches on it: OIB's exports carry option ids and no
+   * labels, so comparing labels would call every choice different.
+   */
+  rawValue?: string;
   /**
    * Set when this setting's policy TYPE resolves multiple configuring policies
    * by a documented rule other than "one policy overrides another" (see
@@ -678,8 +705,11 @@ export interface DeviceMembership {
 
 /** Why "Load a real device" cannot run, in the same shape as AppsUnavailable. */
 export interface DeviceLookupUnavailable {
-  /** "permission": Graph refused (403). "demo": the sample tenant has no devices. "error": anything else. */
-  reason: "permission" | "demo" | "error";
+  /**
+   * "permission": Graph refused (403). "demo": the sample tenant has no devices.
+   * "snapshot": a tenant opened from a file has no Graph behind it. "error": anything else.
+   */
+  reason: "permission" | "demo" | "snapshot" | "error";
   detail: string;
 }
 
@@ -687,6 +717,13 @@ export interface DeviceLookupUnavailable {
 export const DEVICE_LOOKUP_DEMO: DeviceLookupUnavailable = {
   reason: "demo",
   detail: "The sample tenant has no real devices. Switch to Connected to load one from your tenant.",
+};
+
+/** The answer "Load a real device" gets while reviewing a tenant opened from a snapshot file. */
+export const DEVICE_LOOKUP_SNAPSHOT: DeviceLookupUnavailable = {
+  reason: "snapshot",
+  detail:
+    "This tenant was opened from a snapshot file, so there is no connection to it to look a device up. Close the file to use your own tenant.",
 };
 
 export type DeviceSearchResponse =
@@ -1074,6 +1111,20 @@ export interface SimulationResult {
    * common-settings only. Windows-only, like conflicts/overlaps.
    */
   crossModel: CrossModelFinding[];
+  /**
+   * How many applied policies Windows Autopatch manages. Their settings are in
+   * `settings` but never in conflicts, layered or overlaps: Autopatch puts a
+   * device in one ring, and which one is Autopatch's call, so ring settings are
+   * left to Intune. Absent when none apply.
+   */
+  autopatchPolicies?: number;
+  /**
+   * The Autopatch ring groups among the endpoint's groups, by name. With a real
+   * device selected that is normally its one ring. Membership can lag:
+   * Autopatch moves devices between rings itself, so Intune has the final word.
+   * Present whenever `autopatchPolicies` is.
+   */
+  autopatchRings?: string[];
   /**
    * Apps the endpoint's groups deliver, by intent. Absent when the data source
    * carries no app data at all (the bundled demo tenant), which is different
@@ -1540,13 +1591,14 @@ export function classifyAutopilotMatch(membershipRule: string | undefined): Auto
 // to: a Microsoft-authored one (the ZeroTrustAssessment PowerShell module for a
 // Settings Catalog policy and an Entra group, the Microsoft Intune support
 // team's blog for an app), or an address copied from the admin center itself
-// for that exact kind of object and confirmed to open (2026-11).
+// for that exact kind of object and confirmed to open (2026-11, and the macOS,
+// iOS, certificate, update, shell script and legacy intent routes 2026-12-13).
 //
 // Several routes carry a numeric code for the profile type that is published
 // nowhere. Only the codes actually observed are in the table below; a profile
-// type that is not in it gets no link rather than a guessed one. So do macOS
-// shell scripts, non-Windows compliance policies and legacy endpoint security,
-// for which there is no observed address at all.
+// type that is not in it gets no link rather than a guessed one. Legacy macOS
+// software update policies (`macOSSoftwareUpdateConfiguration`) get none at all:
+// the admin center no longer has a page for them.
 //
 // A route Microsoft changes is one line to fix, and a wrong one opens the
 // portal's own "not found", in the admin's session -- it cannot change anything.
@@ -1556,6 +1608,30 @@ const INTUNE_PORTAL = "https://intune.microsoft.com/";
 const ENTRA_PORTAL = "https://entra.microsoft.com/";
 /** Graph object ids are GUIDs; anything else is not something to put in a URL. */
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The same admin-center address, opened in a named tenant: the tenant's id as
+ * the first path segment, `https://intune.microsoft.com/<tenantId>/#view/...`.
+ *
+ * Used for a snapshot of another tenant, whose links would otherwise open in
+ * whichever tenant the browser is signed in to. Microsoft's own Q&A answers
+ * give this form for the Azure portal (`portal.azure.com/<tenant ID>`), and the
+ * Intune and Entra admin centers, built on the same portal, honour it: both
+ * send the sign-in to `login.microsoftonline.com/<tenantId>/...` rather than
+ * the generic endpoint (checked 2026-12-02). An admin with access to that
+ * tenant (a guest account, or GDAP) lands on the object there.
+ *
+ * Undefined for anything but an Intune or Entra address and a GUID tenant id,
+ * and an address that already names a tenant is left as it is.
+ */
+export function tenantPortalUrl(url: string | undefined, tenantId: string | undefined): string | undefined {
+  if (!url || !tenantId || !GUID.test(tenantId)) return undefined;
+  const portal = [INTUNE_PORTAL, ENTRA_PORTAL].find((p) => url.startsWith(p));
+  if (!portal) return undefined;
+  const rest = url.slice(portal.length);
+  if (rest.startsWith("#")) return `${portal}${tenantId.toLowerCase()}/${rest}`;
+  return GUID.test(rest.split("/")[0]) ? url : undefined;
+}
 
 export function intuneAppPortalUrl(appId: string): string | undefined {
   if (!GUID.test(appId)) return undefined;
@@ -1612,16 +1688,27 @@ export function windowsScriptPortalUrl(id: string): string | undefined {
   return `${DEVICE_SETTINGS}/ConfigureWMPolicyMenuBlade/~/overview/policyId/${id}/policyType~/0`;
 }
 
+/** A macOS shell script (`deviceShellScripts`): the same blade as Windows, code 1. */
+export function macOSShellScriptPortalUrl(id: string): string | undefined {
+  if (!GUID.test(id)) return undefined;
+  return `${DEVICE_SETTINGS}/ConfigureWMPolicyMenuBlade/~/overview/policyId/${id}/policyType~/1`;
+}
+
 /** The portal's own `policyType` code for a device configuration profile, by Graph type. */
 const DEVICE_CONFIGURATION_POLICY_TYPE: Record<string, number> = {
   windows10CustomConfiguration: 74,
   windowsHealthMonitoringConfiguration: 109,
+  windows81TrustedRootCertificate: 94,
+  iosGeneralDeviceConfiguration: 46,
+  macOSCustomConfiguration: 56,
+  macOSCustomAppConfiguration: 57,
+  macOSTrustedRootCertificate: 65,
 };
 
 /**
  * A device configuration profile (`deviceConfigurations`), for the profile
- * types whose route is known: custom (OMA-URI), health monitoring, and update
- * rings, which have a blade of their own.
+ * types whose route is known: those in the table above, and update rings,
+ * which have a blade of their own.
  */
 export function deviceConfigurationPortalUrl(policy: {
   id: string;
@@ -1657,14 +1744,61 @@ export function featureUpdatePortalUrl(profile: { id: string; name: string }): s
   return `${DEVICE_SETTINGS}/WindowsFeatureUpdateProfileMenu/~/0/profileId/${profile.id}/profileName/${name}/hasWufbEnabledLicense~/true`;
 }
 
-/** A compliance policy. Windows only: the other platforms' codes are not known. */
+/** The portal's `platform` and `policyType` codes for a compliance policy, by Graph type. */
+const COMPLIANCE_CODES: Record<string, { platform: number; policyType: number }> = {
+  windows10CompliancePolicy: { platform: 8, policyType: 35 },
+  macOSCompliancePolicy: { platform: 4, policyType: 34 },
+  iosCompliancePolicy: { platform: 3, policyType: 33 },
+};
+
+/** A compliance policy, for the types whose codes are known (Windows, macOS, iOS). */
 export function compliancePortalUrl(policy: { id: string; name: string; odataType?: string }): string | undefined {
   const name = nameSegment(policy.name);
   if (!GUID.test(policy.id) || !name) return undefined;
-  if (bareType(policy.odataType) !== "windows10CompliancePolicy") return undefined;
+  const codes = COMPLIANCE_CODES[bareType(policy.odataType)];
+  if (!codes) return undefined;
   return (
     `${DEVICE_SETTINGS}/CompliancePolicyOverview.ReactView/policyId/${policy.id}/policyName/${name}` +
-    `/platform~/8/policyType~/35/policyJourneyState~/1`
+    `/platform~/${codes.platform}/policyType~/${codes.policyType}/policyJourneyState~/1`
+  );
+}
+
+/**
+ * A Windows quality update policy: an expedite profile
+ * (`windowsQualityUpdateProfiles`) or the newer approval policy
+ * (`windowsQualityUpdatePolicies`). The admin center adds tenant flags to both
+ * (licence, .NET, Autopatch); they open without them, but the approval policy
+ * hides its approval table unless `showApprovalSettings` is set.
+ */
+export function qualityUpdatePortalUrl(policy: {
+  id: string;
+  name: string;
+  kind: "expedite" | "approval";
+}): string | undefined {
+  const name = nameSegment(policy.name);
+  if (!GUID.test(policy.id) || !name) return undefined;
+  const blade =
+    policy.kind === "expedite" ? "WindowsQualityUpdateProfileMenu/~/0" : "WindowsQualityUpdatePolicyDetails";
+  return (
+    `${DEVICE_SETTINGS}/${blade}/policyId/${policy.id}/policyName/${name}` +
+    `/profileId/${policy.id}/profileName/${name}/showApprovalSettings~/true`
+  );
+}
+
+/** A Windows driver update profile (`windowsDriverUpdateProfiles`), Autopatch-managed or not. */
+export function driverUpdatePortalUrl(profile: { id: string; name: string }): string | undefined {
+  const name = nameSegment(profile.name);
+  if (!GUID.test(profile.id) || !name) return undefined;
+  return `${DEVICE_SETTINGS}/WindowsDriverUpdateProfileDetails/profileId/${profile.id}/profileName/${name}/tabToShow~/0`;
+}
+
+/** A legacy endpoint security profile or security baseline (`intents`). */
+export function intentPortalUrl(intent: { id: string; name: string; templateId?: string }): string | undefined {
+  const name = nameSegment(intent.name);
+  if (!GUID.test(intent.id) || !name || !intent.templateId || !GUID.test(intent.templateId)) return undefined;
+  return (
+    `${INTUNE_PORTAL}#view/Microsoft_Intune_Workflows/IntentReportPerIntentMenu/~/overview` +
+    `/intentId/${intent.id}/intentName/${name}/templateId/${intent.templateId}`
   );
 }
 
@@ -1677,3 +1811,323 @@ export function adminTemplatePortalUrl(policy: { id: string; name: string; isAss
     `/policyType~/71/isAssigned~/${policy.isAssigned}/policyJourneyState~/7/policyName/${name}`
   );
 }
+
+// ---------------------------------------------------------------------------
+// Landing check: what Intune reports actually happened to the settings and
+// apps it delivered, as opposed to everything above, which predicts what
+// should. See docs/design/v4-landing-check.md.
+// ---------------------------------------------------------------------------
+
+/** How bad a problem is, by the share of the devices it targets that fail. */
+export type LandingSeverity = "low" | "medium" | "high" | "critical";
+
+/** Most severe first: the order the tab ranks and filters in. */
+export const LANDING_SEVERITIES: readonly LandingSeverity[] = ["critical", "high", "medium", "low"];
+
+export const LANDING_SEVERITY_LABEL: Record<LandingSeverity, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+/** The band edges, as shares: medium, high and critical start here. */
+export const LANDING_BANDS = { medium: 0.05, high: 0.3, critical: 0.75 } as const;
+
+/**
+ * The severity of `failing` devices out of `targeted`, or undefined when
+ * nothing fails (or nothing is targeted, which Intune can report while devices
+ * are still checking in).
+ *
+ * Kevin's bands: under 5% low, 5% to under 30% medium, 30% to under 75% high,
+ * 75% and above critical.
+ */
+export function landingSeverity(failing: number, targeted: number): LandingSeverity | undefined {
+  if (!(failing > 0) || !(targeted > 0)) return undefined;
+  const share = failing / targeted;
+  if (share < LANDING_BANDS.medium) return "low";
+  if (share < LANDING_BANDS.high) return "medium";
+  if (share < LANDING_BANDS.critical) return "high";
+  return "critical";
+}
+
+/**
+ * Intune's counts for one configuration profile, read from its device summary
+ * report. A count Intune's report did not include is absent, never 0.
+ */
+export interface LandingProfileCounts {
+  succeeded: number;
+  error: number;
+  conflict: number;
+  /** "Not compliant", which Intune also reports for some profile types. */
+  nonCompliant?: number;
+  /** In progress. Absent when the per-profile report could not be read. */
+  pending?: number;
+  notApplicable?: number;
+}
+
+/** One setting's counts, from the profile's per-setting summary report. */
+export interface LandingSettingStatus {
+  id: string;
+  name: string;
+  succeeded: number;
+  error: number;
+  conflict: number;
+}
+
+/**
+ * What Graph returned for one configuration profile or compliance policy with
+ * errors or conflicts.
+ *
+ * For a compliance policy, "not compliant" means the policy APPLIED and the
+ * device does not meet it. That is the policy working, so it is kept in
+ * `nonCompliant` and never counted as failing; only Intune's error and
+ * conflict states are.
+ */
+export interface LandingProfileStatus {
+  id: string;
+  name: string;
+  /** Absent means "configuration", which is what every older read was. */
+  category?: "configuration" | "compliance";
+  /** Intune's name for the profile type, e.g. "Settings Catalog". */
+  typeLabel?: string;
+  /** Intune's platform string, e.g. "Windows10". */
+  platformLabel?: string;
+  counts: LandingProfileCounts;
+  /** Undefined when Intune gives (or Preflight could read) no per-setting breakdown. */
+  settings?: LandingSettingStatus[];
+}
+
+/** One of Intune's reasons an app failed, and how many failed devices reported it. */
+export interface LandingErrorDetail {
+  /** Intune's hex error code, e.g. "0x87D1041C". */
+  code?: string;
+  /** Intune's own sentence for it. */
+  text?: string;
+  devices: number;
+}
+
+/** Intune's install counts for one app. */
+export interface LandingAppCounts {
+  installed: number;
+  failed: number;
+  pending: number;
+  notInstalled: number;
+  notApplicable: number;
+}
+
+/** What Graph returned for one app with failed installs. */
+export interface LandingAppStatus {
+  id: string;
+  name: string;
+  /** Intune's platform string, e.g. "Windows". */
+  platformLabel?: string;
+  counts: LandingAppCounts;
+  /** Undefined when the per-device report could not be read. */
+  errors?: LandingErrorDetail[];
+  /** True when there were more failed devices than Preflight reads for the breakdown. */
+  errorsPartial?: boolean;
+}
+
+/** Intune's run counts for one platform script. Intune reports no pending count for scripts. */
+export interface LandingScriptStatus {
+  id: string;
+  name: string;
+  platform: "windows" | "macos";
+  succeeded: number;
+  error: number;
+  /** Intune's error codes and descriptions (never the script's output). Undefined when they could not be read. */
+  errors?: LandingErrorDetail[];
+  errorsPartial?: boolean;
+}
+
+/** Why one part of the Landing check has no data. */
+export interface LandingUnavailable {
+  /** "permission": Graph refused (401/403). "error": anything else. */
+  reason: "permission" | "error";
+  detail: string;
+}
+
+/**
+ * Everything the Landing check reads from Intune, before the engine joins it
+ * to the tenant and ranks it. Each half is independent: one can be refused
+ * while the other loads.
+ */
+export interface LandingStatusData {
+  /** When Preflight read Intune's reports (ISO 8601). Absent for the sample tenant. */
+  readAt?: string;
+  profiles?: LandingProfileStatus[];
+  profilesUnavailable?: LandingUnavailable;
+  apps?: LandingAppStatus[];
+  appsUnavailable?: LandingUnavailable;
+  compliance?: LandingProfileStatus[];
+  complianceUnavailable?: LandingUnavailable;
+  scripts?: LandingScriptStatus[];
+  scriptsUnavailable?: LandingUnavailable;
+}
+
+/**
+ * The Graph permission Learn lists as the alternative for Intune's report
+ * actions, named when one is refused. Not requested anywhere: see the design
+ * note for why the existing permissions are expected to be enough.
+ */
+export const LANDING_REPORTS_PERMISSION = "DeviceManagementManagedDevices.Read.All";
+
+/** One problem the tab lists: a setting, a whole profile, or an app. */
+export interface LandingFinding {
+  /** Stable across reads, for React keys. */
+  key: string;
+  kind: "setting" | "profile" | "app" | "script";
+  /** The setting's name, the profile's, the app's or the script's. */
+  name: string;
+  /** For a setting or profile row: a configuration profile or a compliance policy. */
+  category?: "configuration" | "compliance";
+  source: {
+    kind: "profile" | "app" | "script";
+    id: string;
+    name: string;
+    /** Intune's type label for a profile; the app type for an app. */
+    typeLabel?: string;
+    portalUrl?: string;
+  };
+  platform: Platform;
+  /** Devices failing: error + conflict for a setting or profile, failed for an app, error for a script. */
+  failing: number;
+  /** Devices targeted: every device Intune counts except not applicable. */
+  targeted: number;
+  /** failing / targeted, 0 to 1. */
+  share: number;
+  severity: LandingSeverity;
+  /** The states Intune reported, kept apart. Absent means Intune did not report it. */
+  error?: number;
+  conflict?: number;
+  pending?: number;
+  notApplicable?: number;
+  /** Compliance only: devices the policy applied to that do not meet it. Not a failure. */
+  nonCompliant?: number;
+  /** Apps and scripts: Intune's error codes and wording, most devices first. */
+  errors?: LandingErrorDetail[];
+  errorsPartial?: boolean;
+}
+
+export interface LandingReport {
+  /** When Preflight read Intune's reports (ISO 8601). Absent for the sample tenant. */
+  readAt?: string;
+  /** True when this is the sample tenant's made-up data. */
+  sample?: boolean;
+  findings: LandingFinding[];
+  /** How many profiles Intune reported errors or conflicts for, or why none could be read. */
+  profiles: { reported: number } | { unavailable: LandingUnavailable };
+  /** How many assigned apps Intune reported on, or why none could be read. */
+  apps: { reported: number } | { unavailable: LandingUnavailable };
+  /** How many compliance policies Intune reported errors or conflicts for, or why none could be read. */
+  compliance: { reported: number } | { unavailable: LandingUnavailable };
+  /** How many platform scripts Intune reported run results for, or why none could be read. */
+  scripts: { reported: number } | { unavailable: LandingUnavailable };
+}
+
+/** The simulator platform for one of Intune's report platform strings ("Windows10", "macOS", "AndroidEnterprise"...). */
+export function platformFromReportLabel(label: string | undefined): Platform {
+  const v = (label ?? "").toLowerCase();
+  if (v.startsWith("windows")) return "windows";
+  if (v.startsWith("mac")) return "macos";
+  if (v.startsWith("ios") || v.startsWith("ipad")) return "ios";
+  if (v.startsWith("android")) return "android";
+  return "other";
+}
+
+// ---------------------------------------------------------------------------
+// Managed endpoints per group and per policy (Assignment Manifest, v4, desktop only)
+// ---------------------------------------------------------------------------
+
+/**
+ * How recently an Intune managed device must have signed in to Entra to count
+ * as ACTIVE in the Manifest's counts. The Manifest counts only the devices
+ * the device picker offers (signed in within DEVICE_ACTIVE_DAYS days); of
+ * those, the ones idle longer than this are STALE: endpoints that are not
+ * online regularly make Intune's policy reporting unreliable.
+ */
+export const MANAGED_ACTIVE_DAYS = 30;
+
+/**
+ * One group's members, directly or through nesting. Managed devices are the
+ * group's Entra devices that are enabled and enrolled in Intune (`isManaged`,
+ * with Intune's MDM app id), read under Group.Read.All.
+ */
+export interface GroupEndpointCount {
+  /** Entra device members of any kind. Only tells a device group from a user group; never shown. */
+  devices: number;
+  /** Intune managed devices that signed in within MANAGED_ACTIVE_DAYS days (or have no sign-in recorded). */
+  active: number;
+  /** Intune managed devices whose last sign-in is older than that. No upper bound. */
+  stale: number;
+  /** User members. Absent for All Devices and All Users, which are not counted. */
+  users?: number;
+  /** User members with an enabled Intune service plan. Absent when Graph would not filter by license. */
+  licensedUsers?: number;
+}
+
+export interface GroupEndpointCounts {
+  /**
+   * Intune managed devices in the whole tenant, active and stale: together what
+   * each share is of, and All Devices' count. Reading the tenant's devices needs
+   * Device.Read.All, which is optional, so both are absent without it and
+   * `tenantUnavailable` says why; every other group is still counted.
+   */
+  tenantActive?: number;
+  tenantStale?: number;
+  tenantUnavailable?: DeviceLookupUnavailable;
+  /** Per group id, the virtual All Devices / All Users ids included. */
+  groups: Record<string, GroupEndpointCount>;
+  /** Groups Graph could not count (deleted since the tenant loaded, or a passing failure). */
+  failed?: string[];
+  activeDays: number;
+  /** When the counts were read, ISO 8601. */
+  readAt: string;
+}
+
+export type GroupEndpointsResponse = { counts: GroupEndpointCounts } | { unavailable: DeviceLookupUnavailable };
+
+/** One policy's reach: the distinct managed devices its assignments land on. */
+export interface PolicyReachRow {
+  policyId: string;
+  policyName: string;
+  kind: PolicyKind;
+  platform: Platform;
+  /**
+   * Distinct active managed devices on the policy's platform in its include
+   * groups, less every device in its exclude groups. Before Assignment Filters.
+   */
+  active: number;
+  stale: number;
+  /**
+   * active + stale as a share of the tenant's managed devices (active and
+   * stale) on the same platform. Absent when the tenant could not be counted.
+   */
+  share?: number;
+  includeGroups: number;
+  excludeGroups: number;
+  /** True when it is assigned to All Devices. */
+  allDevices: boolean;
+  /** True when it is assigned to All Devices and the tenant could not be counted, so All Devices is not in the numbers. */
+  allDevicesUncounted?: boolean;
+  /** Include groups whose reach is their users' devices (user groups, All Users): not counted. */
+  userGroups: number;
+  /** Include or exclude groups Graph could not read, so the numbers may be off. */
+  uncounted: number;
+  /** True when an exclude group has users: a user exclusion is not subtracted. */
+  userExclusions: boolean;
+}
+
+export interface PolicyReachReport {
+  /** Every assigned policy for the platform, most managed devices reached first. */
+  rows: PolicyReachRow[];
+  /** The tenant's active and stale managed devices on this platform. Absent without Device.Read.All. */
+  tenantActive?: number;
+  tenantStale?: number;
+  tenantUnavailable?: DeviceLookupUnavailable;
+  activeDays: number;
+  readAt: string;
+}
+
+export type PolicyReachResponse = { reach: PolicyReachReport } | { unavailable: DeviceLookupUnavailable };

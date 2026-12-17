@@ -4,6 +4,7 @@ import type {
   AssignmentReportRow,
   BaselineSetting,
   ConflictingSetting,
+  CspSetting,
   CrossModelFinding,
   GroupKind,
   GroupOverlapSummary,
@@ -95,11 +96,22 @@ function mergeSettings(policies: IntunePolicy[]): {
     }
   }
 
+  // App Control for Business: the profiles using Built-in controls. Those all
+  // load under one fixed policy ID, so they are the only App Control profiles
+  // that can override each other. See ResolutionRule "separate-policies".
+  const builtInAppControl = new Set(policies.filter((p) => p.settings.some(isBuiltInAppControl)).map((p) => p.id));
+  // Windows Autopatch: each device sits in exactly one ring, and the tool does
+  // not model ring membership, so its policies are kept out of the comparison.
+  const autopatch = new Set(policies.filter(isAutopatchPolicy).map((p) => p.id));
+
   const settings: BaselineSetting[] = [];
   const conflicts: ConflictingSetting[] = [];
   const layered: LayeredSetting[] = [];
   const overlaps: PolicyOverlap[] = [];
-  for (const [settingId, entries] of bySettingId) {
+  for (const [settingId, all] of bySettingId) {
+    // A setting only Autopatch configures still appears once, never flagged.
+    const checked = all.filter((e) => !autopatch.has(e.sourcePolicyId));
+    const entries = checked.length ? checked : all.slice(0, 1);
     const distinctValues = new Set(entries.map((e) => e.value));
     const disagrees = distinctValues.size > 1;
     // A setting's resolution rule comes from its policy TYPE, and the settingId
@@ -109,7 +121,14 @@ function mergeSettings(policies: IntunePolicy[]): {
     // falls back to `undefined`, i.e. the conservative "this is a conflict"
     // reading, rather than silently adopting whichever entry came first.
     const rules = new Set(entries.map((e) => e.resolution));
-    const rule = rules.size === 1 ? entries[0].resolution : undefined;
+    let rule = rules.size === 1 ? entries[0].resolution : undefined;
+    const appControl = isAppControlSetting(settingId);
+    if (appControl) {
+      // Separate policies stack, unless two Built-in profiles disagree: they
+      // share one policy ID, so that is the ordinary conflict.
+      const builtIn = new Set(entries.filter((e) => builtInAppControl.has(e.sourcePolicyId)).map((e) => e.value));
+      rule = builtIn.size > 1 ? undefined : "separate-policies";
+    }
     // ONE baseline row per setting. When the contributing policies disagree,
     // that row is the first one reached -- an arbitrary pick, not a computed
     // winner -- so flag it. That is as true of a layered setting as a conflicted
@@ -145,7 +164,12 @@ function mergeSettings(policies: IntunePolicy[]): {
       layered.push({ ...common, rule, values: ordered });
     } else if (disagrees) {
       conflicts.push({ ...common, values: contributors });
-    } else if (entries.length > 1) {
+    } else if (
+      entries.length > 1 &&
+      (!appControl || entries.filter((e) => builtInAppControl.has(e.sourcePolicyId)).length > 1)
+    ) {
+      // Agreeing App Control values are redundancy only between Built-in
+      // profiles; separate XML policies that both say "XML upload" are not.
       overlaps.push({
         ...common,
         value: entries[0].value,
@@ -184,6 +208,30 @@ function mergeSettings(policies: IntunePolicy[]): {
 
   return { settings, conflicts, layered, overlaps };
 }
+
+/**
+ * A policy Windows Autopatch creates and manages: it names every one
+ * "Windows Autopatch ..." (update rings, Edge, Microsoft 365 Apps, drivers,
+ * the feature update anchor). Nothing else in Graph marks them.
+ */
+export const isAutopatchPolicy = (p: Pick<IntunePolicy, "displayName">) =>
+  /^windows autopatch\b/i.test(p.displayName.trim());
+
+/**
+ * An Autopatch ring group: "Windows Autopatch - Test", "- Ring1" ... "- Last",
+ * or the older "- First" / "- Fast" / "- Broad". Not "- Devices All" or
+ * "- Parent Group", which Autopatch also creates.
+ */
+export const isAutopatchRingGroup = (name: string) =>
+  /^windows autopatch - (test|ring\d+|first|fast|broad|last)$/i.test(name.trim());
+
+/** App Control for Business settings (Settings Catalog `applicationcontrolv2`). */
+const APP_CONTROL = "device_vendor_msft_policy_config_applicationcontrolv2_";
+const isAppControlSetting = (settingId: string) => settingId.toLowerCase().includes(APP_CONTROL);
+/** The "Policy creation type: Built-in controls" choice. */
+const isBuiltInAppControl = (s: CspSetting) =>
+  s.settingId.toLowerCase().endsWith(`${APP_CONTROL}buildoptions`) &&
+  (s.rawValue ?? "").toLowerCase().includes("built_in_controls");
 
 /**
  * The enrollment profile names a rule compares against exactly that no
@@ -483,7 +531,7 @@ function csvCell(value: string): string {
  * this string straight out of /api/.../export and the browser builds wrap it in
  * a Blob, and those two have drifted before.
  */
-function toCsv(rows: string[][]): string {
+export function rowsToCsv(rows: string[][]): string {
   return "\ufeff" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
@@ -511,7 +559,7 @@ function assignmentReportRows(report: AssignmentReport): string[][] {
 }
 
 export function assignmentReportToCsv(report: AssignmentReport): string {
-  return toCsv(assignmentReportRows(report));
+  return rowsToCsv(assignmentReportRows(report));
 }
 
 /**
@@ -765,6 +813,15 @@ export function computeSimulation(
     layered: platformLayered,
     overlaps: platformOverlaps,
     crossModel,
+    ...(appliedPolicyObjs.some(isAutopatchPolicy)
+      ? {
+          autopatchPolicies: appliedPolicyObjs.filter(isAutopatchPolicy).length,
+          autopatchRings: groups
+            .map((g) => g.displayName)
+            .filter(isAutopatchRingGroup)
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+        }
+      : {}),
     ...(apps ? { apps } : {}),
   };
 }
@@ -945,7 +1002,7 @@ function simulationRows(simulation: SimulationResult): string[][] {
 }
 
 export function simulationToCsv(simulation: SimulationResult): string {
-  return toCsv(simulationRows(simulation));
+  return rowsToCsv(simulationRows(simulation));
 }
 
 /**
@@ -1081,7 +1138,7 @@ const APPS_SHEETS = (appRows: string[][]) => [
 /** The simulated endpoint's apps as CSV, or null when there is no app data to export. */
 export function simulationAppsToCsv(simulation: SimulationResult): string | null {
   const rows = simulationAppRows(simulation);
-  return rows ? toCsv(rows) : null;
+  return rows ? rowsToCsv(rows) : null;
 }
 
 /**
@@ -1105,4 +1162,13 @@ export function simulationToXlsx(simulation: SimulationResult): Uint8Array {
     { name: "Endpoint baseline", rows: simulationRows(simulation) },
     ...(appRows ? APPS_SHEETS(appRows) : []),
   ]);
+}
+
+/**
+ * Every group any policy is assigned to, on any platform, the virtual All
+ * Devices / All Users ids included: what the Manifest's managed-endpoint
+ * counts cover, so switching platform never needs a second read.
+ */
+export function assignedGroupIds(data: TenantData): string[] {
+  return [...new Set(buildAssignmentReport(data).rows.map((r) => r.groupId))];
 }

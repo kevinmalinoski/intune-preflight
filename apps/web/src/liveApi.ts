@@ -19,10 +19,15 @@
 
 import type { Platform } from "@intune-preflight/shared";
 import {
+  DEMO_TENANT_ID,
   assignmentReportToCsv,
   assignmentReportToXlsx,
+  assignedGroupIds,
   buildAssignmentReport,
+  buildLandingReport,
+  buildPolicyReach,
   computeSimulation,
+  demoLandingStatus,
   listAssignmentFilters,
   listGroupSummaries,
   listProfileNameWarnings,
@@ -40,17 +45,31 @@ import {
   createGraphClient,
   loadTenantData,
   readDeviceMembership,
+  membershipCounts,
+  readManagedMembership,
+  type ManagedMembership,
+  readLandingStatus,
   searchDevices,
   type TenantMode,
   TtlCache,
 } from "@intune-preflight/graph";
-import { DEVICE_LOOKUP_DEMO, type DeviceMembershipResponse, type DeviceSearchResponse } from "@intune-preflight/shared";
+import {
+  DEVICE_LOOKUP_DEMO,
+  type DeviceLookupUnavailable,
+  type DeviceMembershipResponse,
+  type DeviceSearchResponse,
+  type GroupEndpointsResponse,
+  type PolicyReachResponse,
+  type LandingReport,
+  type LandingStatusData,
+} from "@intune-preflight/shared";
 import type {
   SimulationExportFormat,
   ManifestExportFormat,
   RefreshResult,
   ServerStatus,
   SimulationInputs,
+  TenantSnapshotSource,
 } from "./api.ts";
 import type { Download } from "./download.ts";
 import { setLoadProgress } from "./loadProgress.ts";
@@ -101,6 +120,12 @@ export interface LiveApiDeps {
   isSignedIn: () => boolean;
   /** Whether a tenant ID and client ID are configured -- the live build's `hasCredentials`. */
   isConfigured: () => boolean;
+  /**
+   * The signed-in tenant's GUID, from the MSAL account. Snapshots fingerprint
+   * it to tell this tenant's files from another's. Optional so tests needn't
+   * supply it.
+   */
+  tenantId?: () => string | undefined;
 }
 
 // Stands in for a tenant that has not loaded yet, so the synchronous export-URL
@@ -184,11 +209,22 @@ export function createLiveApi(deps: LiveApiDeps) {
     return inFlight;
   }
 
+  /**
+   * The Landing check's status reads, once per tenant load: read on first
+   * visit to the tab and dropped with the tenant. Not part of the tenant load
+   * itself, so an admin who never opens the tab never pays for it.
+   */
+  let landingStatus: Promise<LandingStatusData> | null = null;
+  /** Intune's managed devices per group, once read, until the tenant is dropped. A refusal is not kept. */
+  let membership: Promise<ManagedMembership | { unavailable: DeviceLookupUnavailable }> | null = null;
+
   /** Forgets the loaded tenant so the next read fetches it again. */
   function drop() {
     cache.clear();
     loaded = null;
     warnings = [];
+    landingStatus = null;
+    membership = null;
   }
 
   /**
@@ -203,7 +239,20 @@ export function createLiveApi(deps: LiveApiDeps) {
    */
   const tenantNow = () => loaded ?? EMPTY_TENANT;
 
-  return {
+  /** The managed membership read, shared by both Manifest views. A refusal or failure is not kept, so a retry reads again. */
+  async function readMembership(data: TenantData) {
+    const read = (membership ??= readManagedMembership(client, assignedGroupIds(data)));
+    try {
+      const m = await read;
+      if ("unavailable" in m && membership === read) membership = null;
+      return m;
+    } catch (err) {
+      if (membership === read) membership = null;
+      throw err;
+    }
+  }
+
+  const api = {
     health: async (): Promise<ServerStatus> => {
       // Await a load already in flight so the caller's warnings are the real
       // ones. App.tsx re-polls health a few seconds after mount to catch an
@@ -253,6 +302,27 @@ export function createLiveApi(deps: LiveApiDeps) {
     deviceMembership: async (id: string): Promise<DeviceMembershipResponse> =>
       (await ensureMode()) === "demo" ? { unavailable: DEVICE_LOOKUP_DEMO } : readDeviceMembership(client, id),
     unassignedPolicies: async () => listUnassignedPolicies(await tenant()),
+    landing: async (): Promise<LandingReport> => {
+      const data = await tenant();
+      if ((await ensureMode()) === "demo") return { ...buildLandingReport(demoLandingStatus(), data), sample: true };
+      landingStatus ??= readLandingStatus(client);
+      return buildLandingReport(await landingStatus, data);
+    },
+    groupEndpoints: async (): Promise<GroupEndpointsResponse> => {
+      const data = await tenant();
+      if ((await ensureMode()) === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+      const m = await readMembership(data);
+      return "unavailable" in m ? m : { counts: membershipCounts(m, assignedGroupIds(data)) };
+    },
+    policyReach: async (platform: Platform): Promise<PolicyReachResponse> => {
+      const data = await tenant();
+      if ((await ensureMode()) === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+      const m = await readMembership(data);
+      if ("unavailable" in m) return m;
+      const counts = membershipCounts(m, assignedGroupIds(data));
+      return { reach: buildPolicyReach(buildAssignmentReport(data, platform), counts, m) };
+    },
+    policies: async () => (await tenant()).policies,
     assignmentReport: async (platform?: Platform) => buildAssignmentReport(await tenant(), platform),
     assignmentReportExport: (platform?: Platform, format: ManifestExportFormat = "csv") => {
       const report = buildAssignmentReport(tenantNow(), platform);
@@ -268,6 +338,12 @@ export function createLiveApi(deps: LiveApiDeps) {
     },
 
     simulate: async (inputs: SimulationInputs) => computeSimulation(await tenant(), toInputs(inputs)),
+    snapshotSource: async (): Promise<TenantSnapshotSource> => {
+      const data = await tenant();
+      const active = await ensureMode();
+      const tenantId = active === "connected" ? deps.tenantId?.() : DEMO_TENANT_ID;
+      return { mode: active, ...(tenantId ? { tenantId } : {}), tenant: data };
+    },
     simulateExport: (inputs: SimulationInputs, format: SimulationExportFormat, criteria?: BaselineCriteria) => {
       // Narrowed here rather than on the wire: this build holds the tenant in
       // the tab, so "this view" is already in hand. Same function the panel and
@@ -281,6 +357,7 @@ export function createLiveApi(deps: LiveApiDeps) {
         : textFile("application/json", JSON.stringify(sim, null, 2));
     },
   };
+  return api;
 }
 
 /**

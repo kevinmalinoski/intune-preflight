@@ -1,11 +1,17 @@
 import { createContext } from "react";
 
 /**
- * True while the app is showing the sample tenant. Its ids are made up, so an
- * admin-center link there would lead nowhere; the mark is drawn inactive, with
- * a note saying what it does against a real tenant.
+ * Set while admin-center links can't be followed, and why:
+ *
+ * - "demo": the sample tenant. Its ids are made up, so a link would lead nowhere.
+ * - "snapshot": a tenant opened from a file. Its links are real, but they
+ *   belong to that tenant, and opening one would land in whatever tenant the
+ *   admin's browser is signed in to.
+ *
+ * Either way the mark is drawn inactive, with a note saying why.
  */
-export const PortalDemoContext = createContext(false);
+export type PortalInactive = false | "demo" | "snapshot";
+export const PortalDemoContext = createContext<PortalInactive>(false);
 
 /**
  * Admin-center addresses for the policies in the current simulation, by policy

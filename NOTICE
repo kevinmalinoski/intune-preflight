@@ -9,6 +9,15 @@ Intune Preflight was designed and built by Kevin Malinoski, pair-programmed
 with Claude Code (Anthropic). AI-assisted commits carry a Co-Authored-By
 trailer in the Git history.
 
+OPEN INTUNE BASELINE
+--------------------
+The OIB Compare feature compares a tenant with the Open Intune Baseline
+(https://github.com/SkipToTheEndpoint/OpenIntuneBaseline) by James Robinson
+(SkipToTheEndpoint), licensed under the GNU General Public License v3.0. OIB
+is downloaded from GitHub by the user's browser at run time; no part of it is
+included in or redistributed with this product. The sample tenant's setting
+names and values are modelled on it.
+
 TRADEMARKS
 ----------
 Intune Preflight is an independent, community-built tool. It is not

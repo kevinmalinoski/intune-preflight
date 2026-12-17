@@ -88,23 +88,33 @@ export type DeviceAction =
   | { type: "selectUnassignedPolicies"; ids: string[] }
   | { type: "deselectUnassignedPolicies"; ids: string[] };
 
-/** Seed state, optionally from a Manifest "simulate these groups" handoff. */
-export function initialDeviceState(
-  handoff?: {
-    groupIds: string[];
-    platform: Platform;
-    filterIds: string[];
-  } | null
-): DeviceState {
+/**
+ * An endpoint handed to a fresh simulator: from the Manifest ("simulate these
+ * groups"), or from a snapshot file (its saved endpoint, restored). The last
+ * three are only ever set by a snapshot.
+ */
+export interface EndpointHandoff {
+  groupIds: string[];
+  platform: Platform;
+  filterIds: string[];
+  unassignedPolicyIds?: string[];
+  isAutopilotDevice?: boolean;
+  groupTag?: string;
+}
+
+/** Seed state, optionally from a handoff. */
+export function initialDeviceState(handoff?: EndpointHandoff | null): DeviceState {
   return {
     groups: [],
     unassignedPolicies: [],
     platform: handoff?.platform ?? "windows",
     selectedGroupIds: handoff?.groupIds ?? [],
     deviceFilterIds: handoff?.filterIds ?? [],
-    unassignedPolicyIds: [],
-    isAutopilotDevice: false,
-    groupTag: "",
+    unassignedPolicyIds: handoff?.unassignedPolicyIds ?? [],
+    // Autopilot is Windows-only; the invariant would clear it anyway, but a
+    // seed should not start out breaking one.
+    isAutopilotDevice: (handoff?.isAutopilotDevice ?? false) && (handoff?.platform ?? "windows") === "windows",
+    groupTag: handoff?.groupTag ?? "",
     nestedAutoIds: [],
   };
 }
