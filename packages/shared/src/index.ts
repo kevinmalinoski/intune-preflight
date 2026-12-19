@@ -468,6 +468,8 @@ export interface AssignmentReportRow {
   platform: Platform;
   /** True for a deprecated device-config template (see IntunePolicy.legacyTemplate). */
   legacyTemplate?: boolean;
+  /** See IntunePolicy.portalUrl. */
+  portalUrl?: string;
   assignment: "Include" | "Exclude";
   groupId: string;
   groupName: string;
@@ -2094,6 +2096,8 @@ export interface PolicyReachRow {
   policyName: string;
   kind: PolicyKind;
   platform: Platform;
+  /** See IntunePolicy.portalUrl. */
+  portalUrl?: string;
   /**
    * Distinct active managed devices on the policy's platform in its include
    * groups, less every device in its exclude groups. Before Assignment Filters.

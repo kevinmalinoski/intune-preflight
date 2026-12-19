@@ -1,5 +1,6 @@
 import { GROUP_KIND_STYLE, KIND_STYLE, type GroupRow, type PolicyDetail } from "./manifestRow.ts";
 import { PolicyLandingBadge } from "./LandingBadges.tsx";
+import { PortalLink } from "./PortalLink.tsx";
 import type { PolicyLanding } from "./landingView.ts";
 
 /**
@@ -52,12 +53,16 @@ export function PolicyDetailRow({
       <span className={`justify-self-start rounded px-1.5 py-0.5 text-[9px] font-medium uppercase ${kind.cls}`}>
         {kind.label}
       </span>
-      <span
-        className={`min-w-0 flex-1 break-words lg:flex-none lg:truncate ${
-          filteredOut ? "text-slate-400 line-through" : "text-slate-200"
-        }`}
-      >
-        {r.policyName}
+      {/* The name and its Intune link share the grid's name column. */}
+      <span className="flex min-w-0 flex-1 items-center gap-1 lg:flex-none">
+        <span
+          className={`min-w-0 break-words lg:truncate ${
+            filteredOut ? "text-slate-400 line-through" : "text-slate-200"
+          }`}
+        >
+          {r.policyName}
+        </span>
+        <PortalLink url={r.portalUrl} name={r.policyName} compact />
       </span>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 lg:justify-end">
         {/* Only where the policy applies: an exclude or a filtered-out row is

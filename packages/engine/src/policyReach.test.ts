@@ -127,4 +127,11 @@ describe("buildPolicyReach", () => {
     expect(r.rows[0]).toMatchObject({ active: 1, stale: 1, allDevices: true, userGroups: 0 });
     expect(r.rows[1]).toMatchObject({ active: 0, userGroups: 2, uncounted: 1, allDevices: false });
   });
+
+  it("carries the policy's admin-center link, and leaves it out when there is none", () => {
+    const linked = { ...row("p1", "g1", "Include"), portalUrl: "https://intune.microsoft.com/#view/x" };
+    const r = buildPolicyReach(report([linked, row("p2", "g1", "Include")]), COUNTS, DEVICES);
+    expect(r.rows.find((x) => x.policyId === "p1")?.portalUrl).toBe("https://intune.microsoft.com/#view/x");
+    expect(r.rows.find((x) => x.policyId === "p2")).not.toHaveProperty("portalUrl");
+  });
 });

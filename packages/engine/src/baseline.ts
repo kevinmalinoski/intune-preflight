@@ -419,6 +419,7 @@ export function buildAssignmentReport(data: TenantData, platform?: Platform): As
       kind: policy.kind,
       platform: policy.platform,
       legacyTemplate: policy.legacyTemplate,
+      ...(policy.portalUrl ? { portalUrl: policy.portalUrl } : {}),
     };
 
     for (const groupId of policy.assignedGroupIds) {

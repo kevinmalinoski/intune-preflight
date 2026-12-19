@@ -170,8 +170,8 @@ adding a capability.
   tags gets their slice of it. The docs say this; the app does not yet. Until it
   does, read a browser-mode baseline as "what this admin can see".
 - **Open in Intune for the rest** — the link is shown only where the admin-center
-  address is known to be right. Still without one: Waitlist policies, Manifest
-  rows, Autopilot cards, legacy macOS software update profiles (the admin
+  address is known to be right. Still without one: Waitlist policies, Autopilot
+  cards, legacy macOS software update profiles (the admin
   center has no page for them), and any profile type whose address has not been
   confirmed against a real tenant.
 

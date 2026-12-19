@@ -117,6 +117,7 @@ export function buildPolicyReach(
       policyName: first.policyName,
       kind: first.kind,
       platform: first.platform,
+      ...(first.portalUrl ? { portalUrl: first.portalUrl } : {}),
       active: active.size,
       stale: stale.size,
       ...(tenant

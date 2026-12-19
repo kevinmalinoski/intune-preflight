@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.0.1] — 2026-12-19
+
+### Added
+
+- **Open in Intune in the Assignment Manifest.** Policy rows in a group's expanded list and in the Policies view now carry the same arrow as the rest of Preflight, opening the policy in the Intune admin center in a new tab. Shown only where the policy's address is known, as elsewhere.
+
 ## [4.0.0] — 2026-12-17
 
 ### Added

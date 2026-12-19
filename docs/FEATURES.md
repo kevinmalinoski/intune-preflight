@@ -265,7 +265,7 @@ The Apps view needs one more read-only permission, `DeviceManagementApps.Read.Al
 
 Finding a problem here usually means going to fix it there. A small arrow beside a policy, app or group opens that exact object in the admin center, in a new tab: Intune for policies and apps, Entra for groups.
 
-- **Where** — group rows in the sidebar, app rows in the Apps list, policy and app rows in the diagram (both the grouped bubbles and Detail view). In the merged baseline, the source policy's name is itself the link.
+- **Where** — group rows in the sidebar, app rows in the Apps list, policy and app rows in the diagram (both the grouped bubbles and Detail view), policy rows in the Assignment Manifest (a group's expanded list and the Policies view), and each Landing check finding. In the merged baseline, the source policy's name is itself the link.
 - **Separate from the row** — the arrow never ticks a group or opens the baseline; the row's own click still does that.
 - **Only where the address is known** — Microsoft documents no per-object address for the admin center, so a link is shown only for object types whose address has been confirmed: apps, Entra groups, Settings Catalog policies (including the Endpoint Security policies built on it), administrative templates, Windows PowerShell scripts, Windows compliance policies, feature update profiles, update rings, and custom (OMA-URI) and health monitoring profiles. Other device configuration profile types, compliance policies for other platforms, macOS shell scripts and legacy endpoint security policies have no arrow, rather than one that might land somewhere wrong.
 - **Read-only, as ever** — the link opens the admin center in your own session. Preflight itself still never writes to the tenant.

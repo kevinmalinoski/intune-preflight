@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Platform, PolicyReachReport } from "@intune-preflight/shared";
 import { api } from "./api.ts";
+import { PortalLink } from "./PortalLink.tsx";
 import { formatShare } from "./landingView.ts";
 import { KIND_STYLE } from "./manifestRow.ts";
 import { reachNotes } from "./managedView.ts";
@@ -124,7 +125,12 @@ export function ManifestPoliciesView({ platform, reloadToken }: { platform: Plat
                 const notes = reachNotes(r);
                 return (
                   <tr key={r.policyId} className="border-t border-ink-800">
-                    <td className="px-3 py-2 font-medium text-slate-200">{r.policyName}</td>
+                    <td className="px-3 py-2 font-medium text-slate-200">
+                      <span className="inline-flex max-w-full items-center gap-1 align-middle">
+                        <span className="min-w-0 break-words">{r.policyName}</span>
+                        <PortalLink url={r.portalUrl} name={r.policyName} compact />
+                      </span>
+                    </td>
                     <td className="px-3 py-2">
                       <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium uppercase ${kind.cls}`}>
                         {kind.label}
