@@ -1,3 +1,4 @@
+import { LoadTracker } from "./loadTracker.js";
 import type {
   AppsUnavailable,
   AssignmentFilter,
@@ -8,6 +9,7 @@ import type {
   IntuneGroup,
   IntunePolicy,
   Platform,
+  TenantLoadProgress,
 } from "@intune-preflight/shared";
 import {
   adminTemplatePortalUrl,
@@ -70,6 +72,8 @@ export type TenantMode = "demo" | "connected";
 interface LoadContext {
   client: GraphClient;
   recordWarning: (msg: string) => void;
+  /** Counts policies as they are found and read. Absent where nobody is watching. */
+  tracker?: LoadTracker;
 }
 
 interface RawAssignment {
@@ -176,12 +180,15 @@ async function mapItems<T>(
   label: string,
   fn: (item: Record<string, unknown>) => Promise<T>
 ): Promise<T[]> {
+  ctx.tracker?.found(items.length);
   const mapped = await mapWithConcurrency(items, ctx.client.concurrency, async (item) => {
     try {
       return await fn(item);
     } catch (err) {
       warnSkippedItem(ctx, label, item.id, err);
       return null;
+    } finally {
+      ctx.tracker?.read();
     }
   });
   return mapped.filter((p): p is Awaited<T> => p !== null);
@@ -1114,6 +1121,43 @@ export async function readGroupNesting(
 }
 
 /**
+ * Resolves the groups assignments refer to, with the same bounded concurrency
+ * as policy detail calls -- tenants with many groups were paying one sequential
+ * round-trip per group. A deleted group comes back as a 404, even though this is
+ * a filtered list (verified live 2026-12-29); an empty answer means the same. Any
+ * other failure says nothing about the group, and is labelled so nobody cleans
+ * up a live one.
+ */
+export function resolveReferencedGroups(
+  client: GraphClient,
+  ids: string[],
+  tracker?: LoadTracker
+): Promise<IntuneGroup[]> {
+  tracker?.groups(ids.length);
+  return mapWithConcurrency(ids, client.concurrency, async (id): Promise<IntuneGroup> => {
+    const short = `${id.slice(0, 8)}…`;
+    const deleted: IntuneGroup = {
+      id,
+      displayName: `⚠ Deleted group (${short})`,
+      isDynamic: false,
+      unresolved: "deleted",
+    };
+    try {
+      const [match] = await client.graphGetCollection<Record<string, unknown>>(
+        `/groups?$filter=id eq '${id}'&$select=id,displayName,groupTypes,membershipRule`
+      );
+      return match ? toIntuneGroup(match) : deleted;
+    } catch (err) {
+      if (isGraphStatus(err, 404)) return deleted;
+      console.warn(`Could not look up group ${id}: ${(err as Error).message}`);
+      return { id, displayName: `⚠ Group lookup failed (${short})`, unresolved: "unconfirmed" };
+    } finally {
+      tracker?.groupDone();
+    }
+  });
+}
+
+/**
  * Wraps a top-level resource fetch so one failing category -- a missing
  * permission, a transient Graph error, a malformed policy -- degrades to empty
  * instead of failing the entire tenant load with a 502. Each category is
@@ -1130,8 +1174,13 @@ async function safeFetch<T>(ctx: LoadContext, label: string, fn: (ctx: LoadConte
       `Could not load ${label} after retries — this entire category is missing from the baseline: ${(err as Error).message}`
     );
     return [];
+  } finally {
+    ctx.tracker?.categoryDone();
   }
 }
+
+/** Entries in loadTenantData's Promise.all: ten through safeFetch, plus apps. */
+const LOAD_CATEGORIES = 11;
 
 export interface LoadTenantDataOptions {
   /** Reads Graph through this client -- app-only on the server, delegated in a browser. */
@@ -1144,9 +1193,11 @@ export interface LoadTenantDataOptions {
    * refresh, where a browser session's ends with the tab.
    */
   cache: TtlCache;
+  /** Called as a real read advances. Not called for demo data or a cache hit. */
+  onProgress?: (progress: TenantLoadProgress) => void;
 }
 
-export async function loadTenantData({ client, mode, cache }: LoadTenantDataOptions): Promise<TenantData> {
+export async function loadTenantData({ client, mode, cache, onProgress }: LoadTenantDataOptions): Promise<TenantData> {
   // Demo mode serves bundled sample data and never touches Graph. Cache keys are
   // per-mode so switching Demo <-> Connected doesn't require a manual refresh.
   if (mode === "demo") {
@@ -1154,14 +1205,16 @@ export async function loadTenantData({ client, mode, cache }: LoadTenantDataOpti
   }
   return cache.getOrFetch("tenant-data:connected", async () => {
     const loadWarnings: string[] = [];
+    client.resetGraphStats();
+    const tracker = onProgress && new LoadTracker(LOAD_CATEGORIES, () => client.getGraphStats().requests, onProgress);
     const ctx: LoadContext = {
       client,
+      ...(tracker ? { tracker } : {}),
       recordWarning: (msg: string) => {
         loadWarnings.push(msg);
         console.warn(msg);
       },
     };
-    client.resetGraphStats();
     const startedAt = Date.now();
     const [
       deviceConfigs,
@@ -1186,7 +1239,7 @@ export async function loadTenantData({ client, mode, cache }: LoadTenantDataOpti
       safeFetch(ctx, "Autopilot profiles", fetchAutopilotProfiles),
       safeFetch(ctx, "Autopilot device preparation policies", fetchAutopilotV2Policies),
       safeFetch(ctx, "assignment filters", fetchAssignmentFilters),
-      fetchApps(ctx),
+      fetchApps(ctx).finally(() => tracker?.categoryDone()),
     ]);
     const apps = "apps" in appsResult ? appsResult.apps : undefined;
     const autopilotProfiles = [...autopilotV1, ...autopilotV2];
@@ -1226,33 +1279,8 @@ export async function loadTenantData({ client, mode, cache }: LoadTenantDataOpti
     if (groupIds.has(VIRTUAL_GROUP_ALL_DEVICES.id)) groups.push(VIRTUAL_GROUP_ALL_DEVICES);
     if (groupIds.has(VIRTUAL_GROUP_ALL_USERS.id)) groups.push(VIRTUAL_GROUP_ALL_USERS);
 
-    // Resolve referenced groups with the same bounded concurrency as policy
-    // detail calls -- tenants with many groups were paying one sequential
-    // round-trip per group. A referenced group can be gone (a policy still
-    // assigned to a deleted group) or unreadable -- in both cases Graph
-    // returns no match; label it clearly rather than leaving a bare GUID.
-    const found = new Set<string>();
-    const resolved = await mapWithConcurrency(realGroupIds, client.concurrency, async (id): Promise<IntuneGroup> => {
-      const unresolvedLabel = `⚠ Deleted or inaccessible group (${id.slice(0, 8)}…)`;
-      try {
-        const group = await client.graphGetCollection<Record<string, unknown>>(
-          `/groups?$filter=id eq '${id}'&$select=id,displayName,groupTypes,membershipRule`
-        );
-        const match = group[0];
-        if (match) found.add(id);
-        const groupTypes = (match?.groupTypes as string[] | undefined) ?? [];
-        return {
-          id,
-          displayName: (match?.displayName as string) ?? unresolvedLabel,
-          isDynamic: groupTypes.includes("DynamicMembership"),
-          membershipRule: match?.membershipRule as string | undefined,
-          // Only a group Graph actually returned: a deleted one has no page.
-          ...(match ? { portalUrl: entraGroupPortalUrl(id) } : {}),
-        };
-      } catch {
-        return { id, displayName: unresolvedLabel };
-      }
-    });
+    const resolved = await resolveReferencedGroups(client, realGroupIds, tracker);
+    tracker?.finishing();
     groups.push(...resolved);
     // Nesting: a device in a group inside an assigned group is a member of the
     // assigned one too. Only groups Graph actually returned, and only assigned
@@ -1260,7 +1288,7 @@ export async function loadTenantData({ client, mode, cache }: LoadTenantDataOpti
     groups.push(
       ...(await readGroupNesting(
         client,
-        resolved.filter((g) => found.has(g.id) && !g.isDynamic),
+        resolved.filter((g) => !g.unresolved && !g.isDynamic),
         groups
       ))
     );

@@ -15,6 +15,7 @@ import type {
 } from "@intune-preflight/shared";
 import { isWholeBaseline, type BaselineCriteria, type TenantData } from "@intune-preflight/engine";
 import { demoApi } from "./demoApi.ts";
+import { createLimiter } from "./limiter.ts";
 import type { Download } from "./download.ts";
 import { createLiveApi } from "./liveApi.ts";
 import { ensureReady, ensureSignedIn, getToken, isConfigured, isSignedIn, signedInIdentity } from "./liveSession.ts";
@@ -39,7 +40,22 @@ export const STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === "1";
  */
 export const LIVE_MODE = import.meta.env.VITE_MODE === "live";
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+/**
+ * A browser opens at most six connections to one site over HTTP/1.1. During a
+ * tenant load every view request waits on the server for the same read, and
+ * together they took all six: health and load progress then queued behind the
+ * very load they report on. So one connection is always left free, and the slow
+ * reads that run behind the Manifest have two of their own: they can take a
+ * while, and must not hold up a platform switch.
+ */
+const tenantReads = createLimiter(3);
+const backgroundReads = createLimiter(2);
+
+const getJson = <T>(path: string, signal?: AbortSignal): Promise<T> => tenantReads(() => fetchJson<T>(path, signal));
+
+const getJsonInBackground = <T>(path: string): Promise<T> => backgroundReads(() => fetchJson<T>(path));
+
+async function fetchJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`/api${path}`, { signal });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -133,7 +149,7 @@ export interface RefreshResult {
 }
 
 const serverApi = {
-  health: () => getJson<ServerStatus>("/health"),
+  health: () => fetchJson<ServerStatus>("/health"),
   setMode: async (mode: "demo" | "connected"): Promise<Omit<ServerStatus, "status">> => {
     const res = await fetch("/api/mode", {
       method: "POST",
@@ -157,11 +173,11 @@ const serverApi = {
   deviceMembership: (id: string) => getJson<DeviceMembershipResponse>(`/devices/${encodeURIComponent(id)}/membership`),
   unassignedPolicies: () => getJson<UnassignedPolicy[]>("/unassigned"),
   /** The Landing check: Intune's own status for its profiles and apps, ranked by share failing. */
-  landing: () => getJson<LandingReport>("/landing"),
+  landing: () => getJsonInBackground<LandingReport>("/landing"),
   /** Managed endpoints per assigned group, counted on request. */
-  groupEndpoints: () => getJson<GroupEndpointsResponse>("/group-endpoints"),
+  groupEndpoints: () => getJsonInBackground<GroupEndpointsResponse>("/group-endpoints"),
   /** The Manifest's Policies view: each policy's reach in managed devices. */
-  policyReach: (platform: Platform) => getJson<PolicyReachResponse>(`/policy-reach?platform=${platform}`),
+  policyReach: (platform: Platform) => getJsonInBackground<PolicyReachResponse>(`/policy-reach?platform=${platform}`),
   /**
    * Every policy in the tenant, normalised. For the OIB comparison, which runs
    * in the tab because the OIB release it compares with is fetched there.

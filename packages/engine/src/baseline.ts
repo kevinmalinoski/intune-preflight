@@ -32,6 +32,7 @@ import {
   resolutionRuleLabel,
   UNASSIGNED_SOURCE_GROUP,
 } from "@intune-preflight/shared";
+import { buildGhostReport } from "./ghostReferences.js";
 import type { TenantData } from "./tenantData.js";
 import { appPlatforms, simulateApps } from "./apps.js";
 import { passesAssignmentFilter } from "./assignmentFilter.js";
@@ -493,6 +494,7 @@ export function buildAssignmentReport(data: TenantData, platform?: Platform): As
 
   const unassigned = policies.filter(isUnassigned).length;
   return {
+    ghosts: buildGhostReport(data),
     rows,
     groupOverlaps,
     totals: {

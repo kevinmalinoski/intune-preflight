@@ -16,6 +16,7 @@ import { isCompact, subscribeLayout } from "./viewport.ts";
 import type { ClusterPolicy } from "./policyHeat.ts";
 import { GroupPolicyList } from "./GroupPolicyList.tsx";
 import { toggled } from "./collections.ts";
+import { TenantLoading } from "./ServerLoad.tsx";
 import { LandingView } from "./LandingView.tsx";
 import { GroupLandingDot, SeverityDot } from "./LandingBadges.tsx";
 import { filterFindings, landingByGroup, landingByPolicy, NO_LANDING_FILTER, severityCounts } from "./landingView.ts";
@@ -29,6 +30,7 @@ import {
   usersTitle,
 } from "./managedView.ts";
 import { DeviceFilterMenu } from "./DeviceFilterMenu.tsx";
+import { GhostReferencesView } from "./GhostReferencesView.tsx";
 import { ManifestPoliciesView } from "./ManifestPoliciesView.tsx";
 
 // An endpoint is defined by its OS, so the manifest is always scoped to one --
@@ -201,7 +203,7 @@ export function AssignmentReport({
   const [showExportMenu, setShowExportMenu] = useState(false);
   // Groups (the assignment table) or Landing (what Intune reports actually
   // landed). Landing shares this view's platform selector.
-  const [view, setView] = useState<"groups" | "policies" | "landing">("groups");
+  const [view, setView] = useState<"groups" | "policies" | "landing" | "ghosts">("groups");
   const [landing, setLanding] = useState<LandingReport | null>(null);
   const [landingError, setLandingError] = useState<string | null>(null);
   // A policy picked from a badge in a group's expanded list: Landing opens
@@ -618,8 +620,7 @@ export function AssignmentReport({
   if (!report) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-        <span className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-sky-400" aria-hidden />
-        <div className="text-sm text-slate-300">Building assignment report…</div>
+        <TenantLoading label="Building assignment report…" />
       </div>
     );
   }
@@ -712,12 +713,29 @@ export function AssignmentReport({
                 </>
               )}
             </button>
+            <button
+              aria-pressed={view === "ghosts"}
+              onClick={() => setView("ghosts")}
+              title="Policies, apps and Autopilot profiles still pointing at a group that no longer exists, on every platform"
+              className={`flex items-center gap-1.5 border-l border-ink-700 px-2.5 py-1.5 ${
+                view === "ghosts" ? "bg-sky-500/15 text-sky-300" : "text-slate-400 hover:bg-ink-800"
+              }`}
+            >
+              Ghost references
+              {report.ghosts.groups.length > 0 && (
+                <span className="rounded bg-amber-500/15 px-1.5 text-[10px] tabular-nums text-amber-300">
+                  {report.ghosts.groups.length}
+                </span>
+              )}
+            </button>
           </div>
         )}
       </div>
 
-      {/* OS filter */}
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-ink-800 bg-ink-900/60 px-4 py-1.5">
+      {/* OS filter. Ghost references cover every platform at once. */}
+      <div
+        className={`${view === "ghosts" ? "hidden" : "flex"} flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-ink-800 bg-ink-900/60 px-4 py-1.5`}
+      >
         <span className="mr-1 text-[10px] font-medium uppercase tracking-wide text-slate-500">Platform</span>
         {OS_FILTERS.map((f) => (
           <button
@@ -757,6 +775,12 @@ export function AssignmentReport({
       {landingOn && view === "policies" && (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <ManifestPoliciesView platform={os} reloadToken={reloadToken} />
+        </div>
+      )}
+
+      {landingOn && view === "ghosts" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <GhostReferencesView report={report.ghosts} />
         </div>
       )}
 

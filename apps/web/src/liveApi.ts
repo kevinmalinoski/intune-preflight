@@ -17,7 +17,7 @@
  * also be exercised by a test that has no browser.
  */
 
-import type { Platform } from "@intune-preflight/shared";
+import type { Platform, TenantLoadProgress } from "@intune-preflight/shared";
 import {
   DEMO_TENANT_ID,
   assignmentReportToCsv,
@@ -180,15 +180,24 @@ export function createLiveApi(deps: LiveApiDeps) {
     inFlight = (async () => {
       const active = await ensureMode();
       // A demo load is synchronous bundled data -- no counter, no spinner.
+      // The loader reports every policy; the ticker decides how often to redraw.
+      let detail: TenantLoadProgress | undefined;
       const ticker =
         active === "connected"
           ? setInterval(() => {
-              setLoadProgress({ phase: "loading", requests: client.getGraphStats().requests });
+              setLoadProgress({ phase: "loading", requests: client.getGraphStats().requests, detail });
             }, PROGRESS_TICK_MS)
           : null;
       if (active === "connected") setLoadProgress({ phase: "loading", requests: 0 });
       try {
-        const data = await loadTenantData({ client, mode: active, cache });
+        const data = await loadTenantData({
+          client,
+          mode: active,
+          cache,
+          onProgress: (p) => {
+            detail = p;
+          },
+        });
         loaded = data;
         warnings = active === "connected" ? (data.warnings ?? []) : [];
         setLoadProgress({ phase: "ready", requests: client.getGraphStats().requests });

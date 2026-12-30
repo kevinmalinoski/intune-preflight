@@ -20,6 +20,7 @@ import {
   groupEndpoints,
   policyReach,
   landingStatus,
+  getLoadStatus,
 } from "./tenantData.js";
 import {
   assignmentReportToCsv,
@@ -71,6 +72,10 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
     // first connected load has finished.
     loadedAt: getMode() === "connected" ? getLastLoadedAt() : undefined,
   }));
+
+  // Polled by the web UI twice a second during a load, so its requests are not
+  // logged. Reads a variable: no Graph call, and it never starts a load.
+  app.get("/api/load-progress", { logLevel: "warn" }, async () => getLoadStatus());
 
   // Flip the active data source between the bundled demo tenant and the real
   // connected tenant. Connected is rejected when no credentials are configured.

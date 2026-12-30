@@ -12,6 +12,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { GRAPH_SCOPES, OPTIONAL_GRAPH_SCOPES } from "./authConfig.ts";
 import { liveRedirectUri } from "./auth.ts";
 import { getLoadProgress, subscribeLoadProgress } from "./loadProgress.ts";
+import { ProgressDetail } from "./ServerLoad.tsx";
 import { isValidClientId, isValidTenantId } from "./liveConfig.ts";
 import {
   cancelChangeTenant,
@@ -164,10 +165,10 @@ function LiveSetupPanel({ onUseSampleTenant }: { onUseSampleTenant: () => void }
 
 /**
  * Says that a tenant is authenticated and that the tool is read-only -- and
- * carries the progress counter for a load that runs ~12s on a medium tenant and
- * longer on a large one. Silence for that long reads as a hung page, and the
- * Graph request count is the honest thing to show: it is the work actually being
- * done, not an invented percentage.
+ * carries the progress of a load that runs ~12s on a medium tenant and longer on
+ * a large one. Silence for that long reads as a hung page. The percentage comes
+ * from policies and groups actually read (see LoadTracker), with the counts
+ * beside it.
  *
  * WHO is signed in is concealed behind the lock rather than printed. This bar
  * sits at the top of the browser build, so it is in every screenshot, every
@@ -233,7 +234,7 @@ export function SessionLock() {
           failed
             ? `Load failed: ${progress.error}`
             : loading
-              ? `Reading your tenant from Microsoft Graph — ${progress.requests} request${progress.requests === 1 ? "" : "s"}`
+              ? `Reading your tenant from Microsoft Graph${progress.detail ? ` — ${progress.detail.percent}%` : "…"}`
               : "Authenticated to tenant — read-only. Hover or click for details."
         }
         className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm transition-colors ${
@@ -254,8 +255,9 @@ export function SessionLock() {
           {/* Only while pinned: a click-away layer during hover would swallow
               the first click anywhere else in the toolbar. */}
           {pinned && <div className="fixed inset-0 z-30" onClick={close} />}
+          {/* Above the Refresh card, which opens beside it during a refresh. */}
           <div
-            className="absolute right-0 top-full z-40 mt-1 w-72 rounded-lg border border-ink-700 bg-ink-900 p-3 text-[11px] shadow-2xl"
+            className="absolute right-0 top-full z-50 mt-1 w-72 rounded-lg border border-ink-700 bg-ink-900 p-3 text-[11px] shadow-2xl"
             role="status"
           >
             <div className="flex items-baseline gap-1.5">
@@ -275,8 +277,12 @@ export function SessionLock() {
             </div>
 
             {loading && (
-              <div className="mt-1 text-sky-300">
-                Reading from Microsoft Graph… {progress.requests} request{progress.requests === 1 ? "" : "s"}
+              <div className="mt-2">
+                {progress.detail ? (
+                  <ProgressDetail progress={progress.detail} />
+                ) : (
+                  <span className="text-sky-300">Reading from Microsoft Graph…</span>
+                )}
               </div>
             )}
             {failed && <div className="mt-1 break-words text-red-300">{progress.error}</div>}

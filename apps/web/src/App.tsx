@@ -19,6 +19,8 @@ import { EndpointSimulator } from "./EndpointSimulator.tsx";
 import { AssignmentReport } from "./AssignmentReport.tsx";
 import { LayoutToggle } from "./LayoutToggle.tsx";
 import { ChangeTenantButton, LiveFirstRunGate, SessionLock } from "./LiveSession.tsx";
+import { RefreshProgressCard, ServerStatusCard } from "./ServerLoad.tsx";
+import { useServerLoad, useTenantProgress } from "./serverLoad.ts";
 import { PortalDemoContext } from "./portalDemo.ts";
 import { isCompact, subscribeLayout } from "./viewport.ts";
 
@@ -218,6 +220,17 @@ export default function App() {
   ];
 
   const lastRefresh = formatLoadedAt(loadedAt);
+
+  // Self-hosted build only: the server says how far its read of the tenant is,
+  // and which tenant that is. The browser build has its own lock for both.
+  const serverConnected = !LIVE_MODE && !STATIC_DEMO && demo === false && !reviewing;
+  const serverLoad = useServerLoad(serverConnected, refreshing);
+  const [refreshHover, setRefreshHover] = useState(false);
+  const progress = useTenantProgress();
+  const percent = reviewing || demo ? undefined : progress?.percent;
+  const busy = refreshing || percent !== undefined;
+  // Shown on hover or keyboard focus, and by itself during a refresh that was asked for.
+  const showServerCard = serverConnected && !confirmingRefresh && (refreshHover || refreshing);
   // Review keeps its admin-center links: this tenant's own as they are, another
   // tenant's pointed at that tenant (enterReview). Only a file that doesn't say
   // which tenant it came from has nowhere to point them, so those go inactive.
@@ -522,30 +535,52 @@ export default function App() {
                   <span className="hidden sm:inline">Reset</span>
                 </button>
 
-                <div className={`relative shrink-0 ${reviewing ? "hidden" : ""}`}>
+                <div
+                  className={`relative shrink-0 ${reviewing ? "hidden" : ""}`}
+                  onMouseEnter={() => setRefreshHover(true)}
+                  onMouseLeave={() => setRefreshHover(false)}
+                  onFocus={(e) => e.target.matches(":focus-visible") && setRefreshHover(true)}
+                  onBlur={() => setRefreshHover(false)}
+                >
+                  {/* aria-disabled, not disabled: a disabled button takes no
+                      hover or focus, and the card is wanted most while busy. */}
                   <button
-                    onClick={() => setConfirmingRefresh((open) => !open)}
-                    disabled={refreshing}
+                    onClick={() => !busy && setConfirmingRefresh((open) => !open)}
+                    aria-disabled={busy}
                     aria-haspopup="dialog"
                     aria-expanded={confirmingRefresh}
                     title={
-                      demo
-                        ? "Reloads the bundled demo data."
-                        : LIVE_MODE
-                          ? "Re-reads every policy, assignment and group from Microsoft Graph in this tab — use this after making changes in the Intune admin center."
-                          : "Clears the server-side cache and re-fetches all policies, assignments and groups from Intune — use this after making changes in the Intune admin center."
+                      serverConnected
+                        ? undefined
+                        : demo
+                          ? "Reloads the bundled demo data."
+                          : LIVE_MODE
+                            ? "Re-reads every policy, assignment and group from Microsoft Graph in this tab — use this after making changes in the Intune admin center."
+                            : "Clears the server-side cache and re-fetches all policies, assignments and groups from Intune — use this after making changes in the Intune admin center."
                     }
-                    className={`flex h-8 min-w-8 items-center justify-center gap-2 rounded-md border px-2 text-xs font-medium transition-colors sm:px-3 ${
-                      refreshed
-                        ? "border-emerald-400/50 bg-emerald-500/10 text-emerald-300"
-                        : "border-ink-700 text-slate-300 hover:bg-ink-800"
-                    } disabled:cursor-wait disabled:opacity-60`}
+                    className={`relative flex h-8 min-w-8 items-center justify-center gap-2 overflow-hidden rounded-md border px-2 text-xs font-medium transition-colors sm:px-3 ${
+                      busy
+                        ? "cursor-wait border-sky-400/40 bg-sky-500/10 text-sky-200"
+                        : refreshed
+                          ? "border-emerald-400/50 bg-emerald-500/10 text-emerald-300"
+                          : "border-ink-700 text-slate-300 hover:bg-ink-800"
+                    }`}
                   >
-                    <span className={refreshing ? "animate-spin" : ""}>{refreshing ? "⟳" : refreshed ? "✓" : "⟳"}</span>
+                    {percent !== undefined && (
+                      <span
+                        aria-hidden
+                        className="absolute bottom-0 left-0 h-0.5 bg-sky-400 transition-[width] duration-500"
+                        style={{ width: `${percent}%` }}
+                      />
+                    )}
+                    <span className={busy ? "animate-spin" : ""}>{!busy && refreshed ? "✓" : "⟳"}</span>
+                    {percent !== undefined && <span className="tabular-nums sm:hidden">{percent}%</span>}
                     {/* Label only once there's room for it; the glyph carries it below. */}
-                    <span className="hidden sm:inline">
-                      {refreshing
-                        ? "Refreshing…"
+                    <span className="hidden tabular-nums sm:inline">
+                      {busy
+                        ? percent !== undefined
+                          ? `Loading ${percent}%`
+                          : "Refreshing…"
                         : refreshed
                           ? "Data refreshed"
                           : demo
@@ -553,6 +588,10 @@ export default function App() {
                             : "Refresh from Intune"}
                     </span>
                   </button>
+                  {showServerCard && <ServerStatusCard load={serverLoad} lastRefresh={lastRefresh} />}
+                  {LIVE_MODE && refreshing && progress && percent !== undefined && (
+                    <RefreshProgressCard progress={progress} />
+                  )}
                   {confirmingRefresh && (
                     <>
                       {/* Click-away backdrop, the same pattern as the export menu. */}

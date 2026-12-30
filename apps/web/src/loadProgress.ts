@@ -11,12 +11,16 @@
  * where nobody subscribes.
  */
 
+import type { TenantLoadProgress } from "@intune-preflight/shared";
+
 export type LivePhase = "idle" | "signing-in" | "loading" | "ready" | "failed";
 
 export interface LoadProgress {
   phase: LivePhase;
   /** Graph HTTP attempts made so far by the load in flight. */
   requests: number;
+  /** Policies and groups read so far, while `phase` is `"loading"`. */
+  detail?: TenantLoadProgress;
   /** Set when `phase` is `"failed"`. */
   error?: string;
 }

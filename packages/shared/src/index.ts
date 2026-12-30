@@ -43,6 +43,13 @@ export interface IntuneGroup {
    * often an Autopilot dynamic group inside a static one -- can be selected.
    */
   nestedOnly?: boolean;
+  /**
+   * Set when an assignment names this group but it could not be resolved.
+   * "deleted": Graph answered, and there is no such group. "unconfirmed": the
+   * lookup itself failed (throttling, a refused permission), so the group may
+   * well exist. Never treat the second as a reason to remove an assignment.
+   */
+  unresolved?: "deleted" | "unconfirmed";
 }
 
 /**
@@ -500,7 +507,61 @@ export interface GroupOverlapSummary {
   impliedGroupIds: string[];
 }
 
+/** How far a tenant load has got, in work actually finished. */
+export interface TenantLoadProgress {
+  stage: "policies" | "groups" | "finishing";
+  /** 0 to 99. Never goes down; the load is only complete when it returns. */
+  percent: number;
+  policiesDone: number;
+  /** Policies found so far. Grows while categories are still being listed. */
+  policiesFound: number;
+  /** True once every category has been read, so `policiesFound` is the total. */
+  policiesFinal: boolean;
+  groupsDone: number;
+  groupsTotal: number;
+  /** Graph requests sent so far. */
+  requests: number;
+}
+
+/** GET /api/load-progress on the self-hosted server. */
+export interface ServerLoadStatus {
+  /** Set only while the connected tenant is being read. */
+  progress?: TenantLoadProgress;
+  /** The connected tenant: its GUID, or TENANT_ID as configured until a token has been issued. */
+  tenantId?: string;
+  loadedAt?: string;
+}
+
+/** One object still pointing at a group that no longer resolves. */
+export interface GhostReference {
+  objectId: string;
+  objectName: string;
+  objectType: "policy" | "app" | "autopilot";
+  /** A PolicyKind, or a short type name for an app or Autopilot profile. */
+  kind: string;
+  platform?: AppPlatform | "other";
+  /** How the object uses the group: "Include", "Exclude", an app intent, or "Device group". */
+  usage: string;
+  /** The object's admin-center page. Absent when no address is known with confidence. */
+  portalUrl?: string;
+}
+
+/** An unresolved group with everything found referencing it. */
+export interface GhostGroup {
+  groupId: string;
+  status: "deleted" | "unconfirmed";
+  references: GhostReference[];
+}
+
+export interface GhostReport {
+  groups: GhostGroup[];
+  /** What this load could not read, in plain words: an empty list is only as good as the read behind it. */
+  gaps: string[];
+}
+
 export interface AssignmentReport {
+  /** Tenant-wide, whatever platform the rest of the report is scoped to. */
+  ghosts: GhostReport;
   rows: AssignmentReportRow[];
   /** Groups ranked by how many policies target them (most-targeted first). */
   groupOverlaps: GroupOverlapSummary[];

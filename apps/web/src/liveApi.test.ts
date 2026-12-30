@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoApi } from "./demoApi.ts";
 import { createLiveApi, type LiveApiDeps } from "./liveApi.ts";
+import { getLoadProgress, subscribeLoadProgress, type LoadProgress } from "./loadProgress.ts";
 
 function deps(overrides: Partial<LiveApiDeps> = {}): LiveApiDeps {
   return {
@@ -154,6 +155,32 @@ describe("reading a connected tenant", () => {
     await b.setMode("connected");
     await Promise.all([b.groups(), b.filters(), b.unassignedPolicies()]);
     expect(threeReads.mock.calls.length).toBe(callsForOneRead);
+  });
+
+  it("publishes the loader's own counts while it reads, and drops them when done", async () => {
+    vi.useFakeTimers();
+    try {
+      // Slow enough that the progress ticker fires during the load.
+      vi.stubGlobal("fetch", async () => {
+        await new Promise((r) => setTimeout(r, 1000));
+        return { ok: true, status: 200, json: async () => ({ value: [] }) };
+      });
+      const seen: LoadProgress[] = [];
+      const unsubscribe = subscribeLoadProgress(() => seen.push(getLoadProgress()));
+      const api = createLiveApi(deps());
+      await api.setMode("connected");
+      const load = api.groups();
+      await vi.runAllTimersAsync();
+      await load;
+      unsubscribe();
+      const details = seen.filter((p) => p.phase === "loading" && p.detail).map((p) => p.detail!);
+      expect(details.length).toBeGreaterThan(0);
+      expect(details.at(-1)!.requests).toBeGreaterThan(0);
+      expect(getLoadProgress()).toMatchObject({ phase: "ready" });
+      expect(getLoadProgress().detail).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops the connected tenant when switching back to demo", async () => {

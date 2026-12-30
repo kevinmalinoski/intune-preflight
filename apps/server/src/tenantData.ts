@@ -18,6 +18,8 @@ import type {
   LandingStatusData,
   Platform,
   PolicyReachResponse,
+  ServerLoadStatus,
+  TenantLoadProgress,
 } from "@intune-preflight/shared";
 import { assignedGroupIds, buildAssignmentReport, buildPolicyReach, type TenantData } from "@intune-preflight/engine";
 import { config } from "./config.js";
@@ -116,9 +118,34 @@ let lastLoadWarnings: string[] = [];
 // moves it forward -- it always describes what the API is answering from.
 let lastLoadedAt: string | undefined;
 
+let loadProgress: TenantLoadProgress | undefined;
+
+/** Where the connected tenant's load is, for the web UI to poll. Never starts one. */
+export function getLoadStatus(): ServerLoadStatus {
+  if (getMode() !== "connected") return {};
+  return {
+    ...(loadProgress ? { progress: loadProgress } : {}),
+    tenantId: getResolvedTenantId() ?? config.tenantId,
+    ...(lastLoadedAt ? { loadedAt: lastLoadedAt } : {}),
+  };
+}
+
 export async function loadTenantData(): Promise<TenantData> {
   const mode = getMode();
-  const data = await loadFromGraph({ client, mode, cache });
+  // The cache shares one read between callers, and only the caller that starts
+  // it is given progress. That call also outlives the read, so it clears it.
+  let reading = false;
+  const data = await loadFromGraph({
+    client,
+    mode,
+    cache,
+    onProgress: (p) => {
+      reading = true;
+      loadProgress = p;
+    },
+  }).finally(() => {
+    if (reading) loadProgress = undefined;
+  });
   if (mode === "connected") {
     lastLoadWarnings = data.warnings ?? [];
     lastLoadedAt = data.loadedAt;

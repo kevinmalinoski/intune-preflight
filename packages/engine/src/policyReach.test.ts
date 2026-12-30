@@ -16,6 +16,7 @@ const row = (policyId: string, groupId: string, assignment: "Include" | "Exclude
 
 const report = (rows: AssignmentReportRow[]): AssignmentReport => ({
   rows,
+  ghosts: { groups: [], gaps: [] },
   groupOverlaps: [],
   totals: { policies: 0, assigned: 0, unassigned: 0, groupsTargeted: 0 },
 });

@@ -17,6 +17,7 @@ import type { SnapshotEndpoint } from "@intune-preflight/engine";
 import { EndpointPicker, EndpointSummary } from "./EndpointPicker.tsx";
 import { GroupTagPill } from "./GroupTagPill.tsx";
 import { PolicyPreflight } from "./PolicyPreflight.tsx";
+import { TenantLoading } from "./ServerLoad.tsx";
 import { SimulationDiagram } from "./SimulationDiagram.tsx";
 import { SimulationBaselinePanel, type BaselineScope } from "./SimulationBaselinePanel.tsx";
 import { describeEndpoint, type CockpitSet } from "./compareScope.ts";
@@ -476,14 +477,10 @@ export function EndpointSimulator({
             )}
             {!error && loading && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-center">
-                <span
-                  className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-sky-400"
-                  aria-hidden
+                <TenantLoading
+                  label="Loading tenant data from Intune…"
+                  note="The first load reads every policy and assignment in the tenant — this can take a little while."
                 />
-                <div className="text-sm text-slate-300">Loading tenant data from Intune…</div>
-                <div className="max-w-xs text-xs text-slate-600">
-                  The first load reads every policy and assignment in the tenant — this can take a little while.
-                </div>
               </div>
             )}
             {!error && !loading && simulation && (

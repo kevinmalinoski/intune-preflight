@@ -355,6 +355,7 @@ The server authenticates to Microsoft Graph using the app registration (client-c
 | `GET /api/reports/assignments/export?platform=windows&format=csv\|xlsx` | Download the manifest as CSV or as an Excel workbook |
 | `GET /api/snapshot` | The loaded tenant data as the engine reads it, with the mode and the tenant ID, for Snapshots. Read from the same cache as `/api/simulate`; no Graph call |
 | `POST /api/mode` | Switch between `demo` and `connected` |
+| `GET /api/load-progress` | How far the current tenant load is (policies and groups read, percentage, Graph requests), the connected tenant ID and `loadedAt`. Never starts a load |
 | `POST /api/refresh` | Clear the cache, re-fetch from Graph, and report any load warnings and the new `loadedAt` |
 
 `GET /api/simulate` returns the endpoint's apps under `apps`: `apps.apps` (one entry per app and intent that lands), `apps.excluded` (assigned, then carved out by an exclusion or filter) and three lists of findings: `apps.conflicts` (one app assigned both to install and to uninstall — listed, never adjudicated), `apps.redundant` (an assignment that changes nothing: Required with Available, or one intent through several groups) and `apps.sameProduct` (different app objects that look like one product, matched on name — best-effort). When the apps permission is missing, `apps.unavailable` carries the reason and the three lists are empty.

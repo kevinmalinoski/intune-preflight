@@ -265,7 +265,7 @@ The Apps view needs one more read-only permission, `DeviceManagementApps.Read.Al
 
 Finding a problem here usually means going to fix it there. A small arrow beside a policy, app or group opens that exact object in the admin center, in a new tab: Intune for policies and apps, Entra for groups.
 
-- **Where** — group rows in the sidebar, app rows in the Apps list, policy and app rows in the diagram (both the grouped bubbles and Detail view), policy rows in the Assignment Manifest (a group's expanded list and the Policies view), and each Landing check finding. In the merged baseline, the source policy's name is itself the link.
+- **Where** — group rows in the sidebar, app rows in the Apps list, policy and app rows in the diagram (both the grouped bubbles and Detail view), policy rows in the Assignment Manifest (a group's expanded list, the Policies view and Ghost references), and each Landing check finding. In the merged baseline, the source policy's name is itself the link.
 - **Separate from the row** — the arrow never ticks a group or opens the baseline; the row's own click still does that.
 - **Only where the address is known** — Microsoft documents no per-object address for the admin center, so a link is shown only for object types whose address has been confirmed: apps, Entra groups, Settings Catalog policies (including the Endpoint Security policies built on it), administrative templates, Windows PowerShell scripts, Windows compliance policies, feature update profiles, update rings, and custom (OMA-URI) and health monitoring profiles. Other device configuration profile types, compliance policies for other platforms, macOS shell scripts and legacy endpoint security policies have no arrow, rather than one that might land somewhere wrong.
 - **Read-only, as ever** — the link opens the admin center in your own session. Preflight itself still never writes to the tenant.
@@ -408,6 +408,24 @@ Cost: per group, two or three Graph `$count` calls (a few bytes each) and, for
 groups with device members, one call per 999 devices; four groups at a time,
 plus one read of the tenant's managed devices. It runs once and is cached until
 a refresh, read-only.
+
+## Ghost references (desktop only)
+
+Deleting a group in Entra does not remove it from what it was assigned to. **Ghost
+references** in the Manifest lists every such group by its full ID, with each
+policy, app and Autopilot profile still pointing at it, on every platform at once.
+
+- **Used as** says how: an include, an exclude, an app intent, or the device group
+  set inside an Autopilot device preparation policy.
+- **Open in Intune** goes to the object, where you remove the group and save, then
+  refresh Preflight. Autopilot profiles have no confirmed address, so their rows
+  say where to find them. Preflight itself never writes to the tenant.
+- **Not confirmed** means the lookup failed, not that the group is gone. Check the
+  ID in Entra before removing anything.
+
+Remediations, enrollment status pages, app protection and app configuration
+policies are not read, so a reference there is not listed. No new permission is
+needed.
 
 ## Landing check (desktop only)
 

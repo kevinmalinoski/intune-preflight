@@ -47,6 +47,14 @@ describe("GET /api/health", () => {
   });
 });
 
+describe("GET /api/load-progress", () => {
+  it("names no tenant and no progress in demo mode", async () => {
+    const res = await get("/api/load-progress");
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({});
+  });
+});
+
 describe("POST /api/mode", () => {
   it("rejects an unknown mode with 400 rather than silently ignoring it", async () => {
     const res = await app.inject({ method: "POST", url: "/api/mode", payload: { mode: "banana" } });

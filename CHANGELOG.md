@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.1.0] — 2026-12-29
+
+### Added
+
+- **Ghost references, in the Assignment Manifest.** Lists every Entra group that is still referenced but no longer exists, with the policies, apps and Autopilot profiles pointing at it, on every platform, and how each one uses it (include, exclude, app intent or device group). Policies and apps carry **Open in Intune**, so the reference can be removed at its source. Autopilot profiles say where to find them instead. Desktop only.
+- **Load progress.** The Refresh button shows the percentage of the tenant read so far, and the loading screen counts policies and groups as they arrive. In the browser app, the lock's card shows the same in place of a bare request count. On the self-hosted build, hovering Refresh shows the connected tenant's ID and the last refresh.
+- `GET /api/load-progress` on the self-hosted server: read-only, and never starts a load.
+
+### Fixed
+
+- On the self-hosted build, the Connected / Demo switch stayed missing until the first tenant load finished, because the page's own requests used every connection the browser allows.
+- A group whose lookup failed was labelled the same as a deleted one. The two are now told apart, and a failed lookup is marked as not safe to clean up.
+
 ## [4.0.1] — 2026-12-19
 
 ### Added
