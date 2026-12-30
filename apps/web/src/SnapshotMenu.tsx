@@ -26,7 +26,7 @@ export function SnapshotMenu({ className = "" }: { className?: string }) {
   }, [open]);
 
   if (!actions) return null;
-  const { save: onSave, open: onOpen, canSave } = actions;
+  const { save: onSave, open: onOpen, canSave, connectUrl } = actions;
 
   const item = (label: string, hint: string, run: () => void) => (
     <button
@@ -46,13 +46,19 @@ export function SnapshotMenu({ className = "" }: { className?: string }) {
     <div className={`relative shrink-0 ${className}`}>
       <button
         onClick={() => setOpen((o) => !o)}
-        aria-haspopup="menu"
+        aria-haspopup={connectUrl ? "dialog" : "menu"}
         aria-expanded={open}
-        title="Save this tenant to a snapshot file, or open one to compare or review"
+        title={
+          connectUrl
+            ? "Snapshots need your own tenant"
+            : "Save this tenant to a snapshot file, or open one to compare or review"
+        }
         className={`flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors sm:px-3 ${
-          open
-            ? "border-violet-400/50 bg-violet-500/10 text-violet-200"
-            : "border-ink-700 text-slate-300 hover:bg-ink-800"
+          connectUrl
+            ? "border-ink-700 text-slate-500 hover:bg-ink-800"
+            : open
+              ? "border-violet-400/50 bg-violet-500/10 text-violet-200"
+              : "border-ink-700 text-slate-300 hover:bg-ink-800"
         }`}
       >
         <span aria-hidden>📄</span>
@@ -61,7 +67,29 @@ export function SnapshotMenu({ className = "" }: { className?: string }) {
           ▾
         </span>
       </button>
-      {open && (
+      {open && connectUrl && (
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
+          <div
+            role="dialog"
+            aria-label="Snapshots need your own tenant"
+            className="absolute right-0 top-full z-40 mt-1 w-72 max-w-[calc(100vw-1rem)] rounded-lg border border-ink-700 bg-ink-900 p-3 text-left shadow-2xl"
+          >
+            <div className="text-xs font-semibold text-slate-100">Snapshots aren’t available in the demo</div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              With your own tenant you can save its configuration to a file, then check it for changes or compare
+              another tenant against it.
+            </p>
+            <a
+              href={connectUrl}
+              className="mt-2.5 block rounded-md border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1.5 text-center text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+            >
+              Connect your tenant
+            </a>
+          </div>
+        </>
+      )}
+      {open && !connectUrl && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
           <div

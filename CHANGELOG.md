@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.1.1] — 2026-12-29
+
+### Changed
+
+- **The demo catches up with the app.** The sample tenant now has a ghost reference, and made-up managed devices behind the Manifest's device counts and its Policies view.
+- Snapshots are switched off in the public demo, with a link to connect your own tenant.
+- **Connect your tenant** at the top of the public demo opens the browser app instead of the GitHub repository.
+
 ## [4.1.0] — 2026-12-29
 
 ### Added

@@ -24,7 +24,9 @@ import {
   buildAssignmentReport,
   buildLandingReport,
   computeSimulation,
+  demoGroupEndpoints,
   demoLandingStatus,
+  demoPolicyReach,
   demoTenantData,
   listAssignmentFilters,
   listGroupSummaries,
@@ -102,9 +104,11 @@ export function createMemoryApi(data: () => TenantData, options: MemoryApiOption
       ok<LandingReport>(
         demo ? { ...buildLandingReport(demoLandingStatus(), data()), sample: true } : snapshotLanding()
       ),
-    // An in-memory tenant has no devices to count.
-    groupEndpoints: () => ok<GroupEndpointsResponse>({ unavailable: options.deviceLookup }),
-    policyReach: (_platform: Platform) => ok<PolicyReachResponse>({ unavailable: options.deviceLookup }),
+    // A snapshot file has no devices to count; the sample tenant has made-up ones.
+    groupEndpoints: () =>
+      ok<GroupEndpointsResponse>(demo ? demoGroupEndpoints() : { unavailable: options.deviceLookup }),
+    policyReach: (platform: Platform) =>
+      ok<PolicyReachResponse>(demo ? demoPolicyReach(platform) : { unavailable: options.deviceLookup }),
     policies: () => ok(data().policies),
     assignmentReport: (platform?: Platform) => ok(buildAssignmentReport(data(), platform)),
     assignmentReportExport: (platform?: Platform, format: ManifestExportFormat = "csv") => {

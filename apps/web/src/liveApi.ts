@@ -27,7 +27,9 @@ import {
   buildLandingReport,
   buildPolicyReach,
   computeSimulation,
+  demoGroupEndpoints,
   demoLandingStatus,
+  demoPolicyReach,
   listAssignmentFilters,
   listGroupSummaries,
   listProfileNameWarnings,
@@ -319,13 +321,13 @@ export function createLiveApi(deps: LiveApiDeps) {
     },
     groupEndpoints: async (): Promise<GroupEndpointsResponse> => {
       const data = await tenant();
-      if ((await ensureMode()) === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+      if ((await ensureMode()) === "demo") return demoGroupEndpoints();
       const m = await readMembership(data);
       return "unavailable" in m ? m : { counts: membershipCounts(m, assignedGroupIds(data)) };
     },
     policyReach: async (platform: Platform): Promise<PolicyReachResponse> => {
       const data = await tenant();
-      if ((await ensureMode()) === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+      if ((await ensureMode()) === "demo") return demoPolicyReach(platform);
       const m = await readMembership(data);
       if ("unavailable" in m) return m;
       const counts = membershipCounts(m, assignedGroupIds(data));

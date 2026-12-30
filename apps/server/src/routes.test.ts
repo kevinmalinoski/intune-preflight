@@ -335,17 +335,17 @@ describe("tenantIdFromAccessToken", () => {
 });
 
 describe("GET /api/group-endpoints", () => {
-  it("answers the sample tenant with `unavailable`, since it has no devices to count", async () => {
+  it("counts the sample tenant's made-up devices", async () => {
     const res = await get("/api/group-endpoints");
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body)).toEqual({ unavailable: expect.objectContaining({ reason: "demo" }) });
+    expect(JSON.parse(res.body).counts.groups["grp-corp-win"].active).toBeGreaterThan(0);
   });
 });
 
 describe("GET /api/policy-reach", () => {
-  it("answers the sample tenant with `unavailable`, since it has no devices", async () => {
+  it("ranks the sample tenant's policies by its made-up devices", async () => {
     const res = await get("/api/policy-reach?platform=windows");
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body)).toEqual({ unavailable: expect.objectContaining({ reason: "demo" }) });
+    expect(JSON.parse(res.body).reach.rows[0].active).toBeGreaterThan(0);
   });
 });

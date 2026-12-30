@@ -118,5 +118,7 @@ export interface SnapshotMenuActions {
   save: () => void;
   open: () => void;
   canSave: boolean;
+  /** Set in the public demo, where snapshots are off: the menu explains, and links here. */
+  connectUrl?: string;
 }
 export const SnapshotMenuContext = createContext<SnapshotMenuActions | null>(null);

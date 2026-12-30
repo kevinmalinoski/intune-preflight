@@ -27,6 +27,8 @@ import {
   assignmentReportToXlsx,
   buildAssignmentReport,
   computeSimulation,
+  demoGroupEndpoints,
+  demoPolicyReach,
   listAssignmentFilters,
   listGroupSummaries,
   listUnassignedPolicies,
@@ -141,7 +143,7 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
   // Managed endpoints per assigned group, counted on request. The sample
   // tenant has no devices, so demo mode answers `unavailable`.
   app.get("/api/group-endpoints", async (_req, reply) => {
-    if (getMode() === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
+    if (getMode() === "demo") return demoGroupEndpoints();
     try {
       return await groupEndpoints(await loadTenantData());
     } catch (err) {
@@ -152,8 +154,8 @@ export async function buildServer({ logger = true }: { logger?: boolean } = {}) 
 
   // The Policies view: each policy's reach in managed devices, per platform.
   app.get<{ Querystring: { platform?: string } }>("/api/policy-reach", async (req, reply) => {
-    if (getMode() === "demo") return { unavailable: DEVICE_LOOKUP_DEMO };
     const platform = (req.query.platform ?? "windows") as Platform;
+    if (getMode() === "demo") return demoPolicyReach(platform);
     try {
       return await policyReach(await loadTenantData(), platform);
     } catch (err) {

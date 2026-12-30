@@ -26,6 +26,11 @@ import { isCompact, subscribeLayout } from "./viewport.ts";
 
 // Public repo, for the "deploy your own / self-host" nudges shown in demo mode.
 const REPO_URL = "https://github.com/kevinmalinoski/intune-preflight";
+/**
+ * Where the public demo sends someone to connect a tenant: the browser app.
+ * /demo and /app are published side by side, so this follows the site to any domain.
+ */
+const CONNECT_URL = STATIC_DEMO ? new URL("../app/", window.location.href).href : undefined;
 
 type Tab = "simulate" | "assignments";
 
@@ -327,6 +332,7 @@ export default function App() {
             save: () => setSavingSnapshot(true),
             open: () => fileInput.current?.click(),
             canSave: !reviewing,
+            connectUrl: CONNECT_URL,
           },
     [compact, reviewing]
   );
@@ -459,16 +465,16 @@ export default function App() {
                     {MODES.map((m) => {
                       const active = demo === (m.value === "demo");
                       const disabled = m.value === "connected" && !hasCredentials;
-                      // Static public demo: there's no backend to connect, so the
-                      // "Connected" control becomes a nudge to self-host on GitHub.
+                      // Static public demo: nothing here can connect, so the
+                      // "Connected" control links to the browser app.
                       if (STATIC_DEMO && m.value === "connected") {
                         return (
                           <a
                             key={m.value}
-                            href={REPO_URL}
+                            href={CONNECT_URL}
                             target="_blank"
                             rel="noreferrer"
-                            title="Connect your own Intune tenant by self-hosting — see the setup on GitHub."
+                            title="Connect your own Intune tenant in the browser app. Opens in a new tab."
                             className="whitespace-nowrap rounded px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:text-emerald-300 sm:px-2.5"
                           >
                             <span className="sm:hidden">Connect ↗</span>

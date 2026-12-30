@@ -151,6 +151,7 @@ export { compareReportFileName, compareReportToXlsx, reportTime } from "./compar
 export type { CompareReportContext } from "./compareReport.js";
 // The Landing check: Intune's own status counts, ranked by share failing.
 export { appTargeted, buildLandingReport, compareFindings, profileTargeted } from "./landing.js";
+export { demoGroupEndpoints, demoPolicyReach } from "./demo/demoEndpoints.js";
 export { demoLandingStatus } from "./demo/demoLanding.js";
 export { buildPolicyReach, type ReachDevices, type ReachDeviceSets } from "./policyReach.js";
 // The Open Intune Baseline comparison: parse a release fetched by the browser,

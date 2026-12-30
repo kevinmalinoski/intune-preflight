@@ -182,7 +182,11 @@ const sc = (definitionId: string, cspPath: string, displayName: string, value: s
   cspPath,
 });
 
+/** Deleted from Entra, still assigned: the sample tenant's one ghost reference. */
+export const DEMO_GHOST_GROUP_ID = "7c1f0e52-3a7b-4d0e-9b61-2f5d8c04a9e3";
+
 const groups: IntuneGroup[] = [
+  { id: DEMO_GHOST_GROUP_ID, displayName: "⚠ Deleted group (7c1f0e52…)", unresolved: "deleted" },
   { id: "grp-corp-win", displayName: "Windows - Corporate Devices" },
   { id: "grp-ring-pilot", displayName: "Windows - Update Ring - Pilot" },
   {
@@ -999,7 +1003,8 @@ const policies: IntunePolicy[] = [
     displayName: "CORP - Shared PC Mode",
     platform: "windows",
     assignedGroupIds: ["grp-kiosk-multi"],
-    excludedGroupIds: [],
+    // The group was deleted and the exclusion left behind -> a ghost reference.
+    excludedGroupIds: [DEMO_GHOST_GROUP_ID],
     assignmentFilters: [],
     settings: [
       s("sharedpc.enablesharedpcmode", "Shared PC", "Enable Shared PC Mode", "True"),
@@ -1470,7 +1475,7 @@ const apps: IntuneApp[] = [
     "winGetApp",
     "Kiosk Browser",
     "Microsoft Corporation",
-    [req("grp-kiosk")],
+    [req("grp-kiosk"), req(DEMO_GHOST_GROUP_ID)],
     [store("9NGB5S5XG2KP")]
   ),
   // Enterprise App Catalog

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildAssignmentReport, computeSimulation, listUnassignedPolicies } from "../baseline.js";
+import { demoGroupEndpoints, demoPolicyReach } from "./demoEndpoints.js";
 import { demoTenantData } from "./demoTenant.js";
 
 // The demo tenant is the tool's shop window -- assert it keeps exercising every
@@ -180,6 +181,26 @@ describe("demo tenant", () => {
     ] as const) {
       const sim = computeSimulation(demoTenantData(), { selectedGroupIds: [group], platform });
       expect(sim.apps?.apps.length, platform).toBeGreaterThan(0);
+    }
+  });
+
+  it("has one ghost reference, on a policy and an app", () => {
+    const { groups } = buildAssignmentReport(data, "windows").ghosts;
+    expect(groups.map((g) => [g.status, g.references.map((r) => `${r.objectType}:${r.usage}`)])).toEqual([
+      ["deleted", ["policy:Exclude", "app:Required"]],
+    ]);
+  });
+
+  it("counts managed devices for every group the manifest lists, on every platform", () => {
+    const endpoints = demoGroupEndpoints();
+    if (!("counts" in endpoints)) throw new Error("no counts");
+    const { groups, failed } = endpoints.counts;
+    for (const platform of ["windows", "macos", "ios", "android"] as const) {
+      for (const g of buildAssignmentReport(data, platform).groupOverlaps) {
+        expect(g.groupId in groups || failed?.includes(g.groupId), g.groupId).toBe(true);
+      }
+      const reach = demoPolicyReach(platform);
+      expect("reach" in reach && reach.reach.rows.some((r) => r.active > 0), platform).toBe(true);
     }
   });
 });
